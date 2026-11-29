@@ -1,0 +1,327 @@
+<resources>
+    <string name="app_name">RentBillBook</string>
+    <string name="app_subtitle">किराया संपत्ति प्रबंधन</string>
+
+    <!-- Navigation Tabs -->
+    <string name="nav_home">होम</string>
+    <string name="nav_properties">संपत्तियां</string>
+    <string name="nav_tenants">किरायेदार</string>
+    <string name="nav_bills">बिल</string>
+    <string name="nav_payments">भुगतान</string>
+    <string name="nav_reports">रिपोर्ट</string>
+
+    <!-- Auth & PIN -->
+    <string name="auth_sign_in_title">आगे बढ़ने के लिए साइन इन करें</string>
+    <string name="auth_sign_in_subtitle">अपने सभी उपकरणों पर RentBillBook डेटा सुरक्षित रखने के लिए Google खाते से साइन इन करें।</string>
+    <string name="auth_continue_google">Google से जारी रखें</string>
+    <string name="auth_safe_secure">आपका डेटा सुरक्षित है</string>
+    <string name="pin_create_title">ऐप पिन बनाएं</string>
+    <string name="pin_create_heading">4-अंकों का पिन बनाएं</string>
+    <string name="pin_confirm_heading">4-अंकों के पिन की पुष्टि करें</string>
+    <string name="pin_create_subtitle">यह पिन इस डिवाइस पर ऐप को सुरक्षित रूप से खोलने के लिए उपयोग होगा।</string>
+    <string name="pin_create_action">पिन बनाएं</string>
+    <string name="pin_verify_title">ऐप पिन दर्ज करें</string>
+    <string name="pin_verify_heading">अपना 4-अंकों का पिन दर्ज करें</string>
+    <string name="pin_verify_heading_dynamic">अपना %1$d-अंकों का पिन दर्ज करें</string>
+    <string name="pin_verify_subtitle">RentBillBook खोलने के लिए पिन दर्ज करें</string>
+    <string name="pin_forgot">पिन भूल गए?</string>
+    <string name="pin_unlock">अनलॉक करें</string>
+    <string name="pin_mismatch_error">पिन मेल नहीं खाए। कृपया पुनः प्रयास करें।</string>
+    <string name="pin_wrong_error">गलत पिन। %1$d प्रयास शेष हैं।</string>
+    <string name="pin_locked_error">बहुत अधिक गलत प्रयास। %1$d सेकंड प्रतीक्षा करें या Google से रिकवर करें।</string>
+    <string name="pin_recover_google">Google से रिकवर करें</string>
+
+    <!-- Dashboard -->
+    <string name="greeting_morning">सुप्रभात!</string>
+    <string name="greeting_afternoon">नमस्कार!</string>
+    <string name="greeting_evening">शुभ संध्या!</string>
+    <string name="dashboard_tagline">अपनी संपत्तियां, किरायेदार, बिल और भुगतान आसानी से संभालें।</string>
+    <string name="stat_properties">संपत्तियां</string>
+    <string name="stat_total_units">कुल इकाइयां</string>
+    <string name="stat_occupied">भरे हुए</string>
+    <string name="stat_vacant">खाली</string>
+    <string name="stat_tenants">किरायेदार</string>
+    <string name="stat_collected">प्राप्त राशि</string>
+    <string name="stat_this_month">इस महीने</string>
+    <string name="stat_outstanding">बकाया राशि</string>
+    <string name="stat_total_due">बकाया</string>
+    <string name="dashboard_total_collection_month">कुल संग्रह (%1$s)</string>
+    <string name="dashboard_of_total_pct">कुल %1$s में से (%2$d%%)</string>
+    <string name="dashboard_all_properties">सभी संपत्तियां</string>
+    <string name="dashboard_all_properties_subtitle">सभी स्थानों पर %1$d संपत्तियां</string>
+    <string name="quick_actions">त्वरित कार्य</string>
+    <string name="action_add_property_tile">संपत्ति जोड़ें</string>
+    <string name="action_add_unit_tile">इकाई जोड़ें</string>
+    <string name="action_add_tenant_tile">किरायेदार जोड़ें</string>
+    <string name="action_generate_bill_tile">बिल बनाएं</string>
+    <string name="action_record_reading_tile">रीडिंग दर्ज करें</string>
+    <string name="action_record_payment_tile">भुगतान दर्ज करें</string>
+    <string name="action_record_reading">रीडिंग\nदर्ज करें</string>
+    <string name="action_generate_bill">बिल\nबनाएं</string>
+    <string name="action_record_payment">भुगतान\nदर्ज करें</string>
+    <string name="action_add_tenant">किरायेदार\nजोड़ें</string>
+    <string name="action_add_tenancy">किरायेदारी\nजोड़ें</string>
+    <string name="recent_activity">हाल की गतिविधि</string>
+    <string name="activity_bill_generated">बिल बनाया गया</string>
+    <string name="activity_payment_received">भुगतान प्राप्त हुआ</string>
+    <string name="activity_reading_recorded">रीडिंग दर्ज हुई</string>
+    <string name="view_all">सभी देखें</string>
+
+    <!-- Properties & Units -->
+    <string name="title_properties">संपत्तियां</string>
+    <string name="title_add_property">संपत्ति जोड़ें</string>
+    <string name="title_edit_property">संपत्ति संपादित करें</string>
+    <string name="action_add_property">संपत्ति जोड़ें</string>
+    <string name="action_save_property">संपत्ति सहेजें</string>
+    <string name="title_units">इकाइयां (कमरे व दुकानें)</string>
+    <string name="title_add_unit">इकाई जोड़ें</string>
+    <string name="title_edit_unit">इकाई संपादित करें</string>
+    <string name="action_add_unit">इकाई जोड़ें</string>
+    <string name="action_save_unit">इकाई सहेजें</string>
+    <string name="status_occupied">भरा हुआ</string>
+    <string name="status_vacant">खाली</string>
+
+    <!-- Tenants & Tenancy -->
+    <string name="title_tenants">किरायेदार</string>
+    <string name="title_tenant_details">किरायेदार विवरण</string>
+    <string name="title_add_tenant">किरायेदार जोड़ें</string>
+    <string name="title_edit_tenant">किरायेदार संपादित करें</string>
+    <string name="title_tenant_documents">किरायेदार दस्तावेज़</string>
+    <string name="title_create_tenancy">किरायेदारी बनाएं</string>
+    <string name="title_edit_tenancy">किरायेदारी संपादित करें</string>
+    <string name="title_move_out">किरायेदार विदाई</string>
+    <string name="action_save_tenant">किरायेदार सहेजें</string>
+    <string name="action_save_tenancy">किरायेदारी सहेजें</string>
+    <string name="action_complete_move_out">विदाई पूर्ण करें</string>
+    <string name="action_assign_room">कमरा आवंटित करें</string>
+    <string name="action_assign_tenant">किरायेदार जोड़ें</string>
+
+    <!-- Electricity -->
+    <string name="title_electricity_readings">बिजली रीडिंग</string>
+    <string name="title_record_reading">बिजली रीडिंग दर्ज करें</string>
+    <string name="title_reading_details">मीटर रीडिंग विवरण</string>
+    <string name="title_electricity_rate">बिजली दर</string>
+    <string name="action_record_reading_flat">रीडिंग दर्ज करें</string>
+    <string name="action_save_reading">रीडिंग सहेजें</string>
+    <string name="action_save_rate">दर सहेजें</string>
+
+    <!-- Bills & Payments -->
+    <string name="title_bills">बिल</string>
+    <string name="title_generate_bill">बिल बनाएं</string>
+    <string name="title_bill_details">बिल विवरण</string>
+    <string name="title_bill_preview">बिल पूर्वावलोकन</string>
+    <string name="title_payment_history">भुगतान इतिहास</string>
+    <string name="title_record_payment">भुगतान दर्ज करें</string>
+    <string name="title_payment_details">भुगतान विवरण</string>
+    <string name="title_payment_receipt">भुगतान रसीद</string>
+    <string name="title_payment_proof">भुगतान प्रमाण व संलग्नक</string>
+    <string name="title_security_deposit">सुरक्षा जमा</string>
+    <string name="status_paid">भुगतान पूर्ण</string>
+    <string name="status_partial">आंशिक भुगतान</string>
+    <string name="status_not_paid">भुगतान शेष</string>
+    <string name="action_save_payment">भुगतान सहेजें</string>
+    <string name="action_view_receipt">रसीद देखें</string>
+    <string name="action_download_pdf">PDF डाउनलोड करें</string>
+    <string name="action_share">शेयर करें</string>
+    <string name="action_whatsapp">WhatsApp</string>
+
+    <!-- Reports & Notifications -->
+    <string name="title_reports">रिपोर्ट</string>
+    <string name="title_monthly_report">मासिक संग्रह रिपोर्ट</string>
+    <string name="title_yearly_report">वार्षिक संग्रह रिपोर्ट</string>
+    <string name="title_tenant_unit_report">किरायेदार व इकाई रिपोर्ट</string>
+    <string name="title_notifications">सूचनाएं</string>
+
+    <!-- Settings -->
+    <string name="title_settings">सेटिंग्स</string>
+    <string name="title_landlord_profile">मकान मालिक प्रोफ़ाइल</string>
+    <string name="title_security_pin">सुरक्षा व पिन सेटिंग्स</string>
+    <string name="title_device_management">डिवाइस प्रबंधन</string>
+    <string name="title_backup_restore">बैकअप, रिस्टोर व निर्यात</string>
+    <string name="title_language">ऐप की भाषा</string>
+    <string name="action_logout">लॉगआउट</string>
+
+    <!-- Sync States -->
+    <string name="sync_synced">सिंक पूर्ण</string>
+    <string name="sync_pending">सिंक लंबित</string>
+    <string name="sync_failed">सिंक विफल</string>
+    <string name="sync_attention">ध्यान आवश्यक</string>
+    <string name="sync_now">अभी सिंक करें</string>
+
+    <!-- Empty States & Common -->
+    <string name="empty_properties">अभी कोई संपत्ति नहीं जोड़ी गई है</string>
+    <string name="empty_units">अभी कोई इकाई नहीं जोड़ी गई है</string>
+    <string name="empty_tenants">अभी कोई किरायेदार नहीं जोड़ा गया है</string>
+    <string name="empty_readings">अभी कोई रीडिंग दर्ज नहीं है</string>
+    <string name="empty_bills">अभी कोई बिल नहीं बनाया गया है</string>
+    <string name="empty_payments">अभी कोई भुगतान दर्ज नहीं है</string>
+    <string name="empty_notifications">अभी कोई सूचना नहीं है</string>
+    <string name="action_retry">पुनः प्रयास</string>
+    <string name="action_cancel">रद्द करें</string>
+    <string name="action_confirm">पुष्टि करें</string>
+    <string name="action_delete">हटाएं</string>
+    <string name="action_edit">संपादित करें</string>
+
+    <!-- Screen Titles & Status Aliases -->
+    <string name="add_tenant">किरायेदार जोड़ें</string>
+    <string name="tenants_title">किरायेदार</string>
+    <string name="tenant_details_title">किरायेदार विवरण</string>
+    <string name="tenant_documents_title">किरायेदार दस्तावेज़</string>
+    <string name="create_tenancy_title">किरायेदारी बनाएं</string>
+    <string name="move_out_title">किरायेदार विदाई</string>
+    <string name="status_active">सक्रिय</string>
+    <string name="status_moved_out">खाली किया</string>
+    <string name="no_tenants_title">अभी कोई किरायेदार नहीं</string>
+    <string name="no_tenants_subtitle">किरायेदार जोड़ें और उन्हें कमरे, फ्लैट, दुकान या कार्यालय आवंटित करें।</string>
+    <string name="electricity_title">बिजली रीडिंग</string>
+    <string name="record_reading_title">रीडिंग दर्ज करें</string>
+    <string name="reading_details_title">रीडिंग विवरण</string>
+    <string name="electricity_rate_title">बिजली दर</string>
+    <string name="bills_title">बिल</string>
+    <string name="generate_bill_title">बिल बनाएं</string>
+    <string name="bill_details_title">बिल विवरण</string>
+    <string name="bill_preview_title">बिल पूर्वावलोकन</string>
+    <string name="no_bills_title">अभी कोई बिल नहीं बना है</string>
+    <string name="no_bills_subtitle">एकल बिल बनाएं या सभी भरी इकाइयों के लिए एक साथ बिल जनरेट करें।</string>
+    <string name="payment_history_title">भुगतान इतिहास</string>
+    <string name="record_payment_title">भुगतान दर्ज करें</string>
+    <string name="payment_details_title">भुगतान विवरण</string>
+    <string name="payment_receipt_title">भुगतान रसीद</string>
+    <string name="payment_proof_title">भुगतान प्रमाण व संलग्नक</string>
+    <string name="security_deposit">सुरक्षा जमा</string>
+    <string name="no_payments_title">अभी कोई भुगतान दर्ज नहीं</string>
+    <string name="no_payments_subtitle">रसीद जारी करने के लिए किराया और बिजली भुगतान दर्ज करें।</string>
+    <string name="reports_title">रिपोर्ट</string>
+    <string name="monthly_report_title">मासिक संग्रह रिपोर्ट</string>
+    <string name="yearly_report_title">वार्षिक संग्रह रिपोर्ट</string>
+    <string name="notifications_title">सूचनाएं</string>
+    <string name="settings_title">सेटिंग्स</string>
+    <string name="landlord_profile_title">मकान मालिक प्रोफ़ाइल</string>
+    <string name="security_pin_title">सुरक्षा व पिन सेटिंग्स</string>
+    <string name="device_management_title">डिवाइस प्रबंधन</string>
+    <string name="backup_restore_title">बैकअप, रिस्टोर व निर्यात</string>
+    <string name="app_language_title">ऐप की भाषा</string>
+
+    <!-- Redesigned Settings & Subscreens -->
+    <string name="title_clear_all_data">सभी डेटा साफ़ करें</string>
+    <string name="subtitle_clear_all_data">संपत्तियां, किरायेदार, रीडिंग, बिल और भुगतान स्थायी रूप से हटाएं</string>
+    <string name="settings_subtitle">अपना RentBillBook खाता प्रबंधित करें</string>
+    <string name="settings_pin_lock_on">ऐप पिन लॉक चालू</string>
+    <string name="settings_pin_lock_off">ऐप पिन लॉक बंद</string>
+    <string name="settings_active_devices_count">%1$d सक्रिय डिवाइस</string>
+    <string name="settings_notifications_summary">%1$d अपठित अलर्ट • %2$s</string>
+    <string name="settings_alerts_enabled">अलर्ट चालू</string>
+    <string name="settings_alerts_paused">अलर्ट बंद</string>
+    <string name="settings_backup_subtitle">JSON बैकअप, रिस्टोर, PDF और Excel निर्यात</string>
+    <string name="settings_reports_title">रिपोर्ट और विश्लेषण</string>
+    <string name="settings_reports_subtitle">मासिक, वार्षिक, किरायेदार और इकाई वित्तीय रिपोर्ट</string>
+    <string name="title_about_rentbillbook">RentBillBook के बारे में</string>
+    <string name="about_card_subtitle">संस्करण %1$s • निःशुल्क, विज्ञापन-मुक्त लेजर</string>
+    <string name="about_description">RentBillBook एक निःशुल्क, विज्ञापन-मुक्त नेटिव Android किराया प्रबंधन ऐप है, जो मकान मालिकों को इमारतें, कमरे, किरायेदार, बिजली मीटर, मासिक बिल, भुगतान, रसीदें, सुरक्षा जमा और वित्तीय रिपोर्ट ऑफ़लाइन और ऑनलाइन प्रबंधित करने में मदद करता है।</string>
+    <string name="about_version_badge">संस्करण %1$s</string>
+    <string name="danger_zone_title">खतरा क्षेत्र</string>
+    <string name="danger_zone_subtitle">संपत्तियां, किरायेदार, रीडिंग, बिल और भुगतान स्थायी रूप से मिटाएं।</string>
+
+    <!-- Landlord Profile -->
+    <string name="profile_label_name">नाम</string>
+    <string name="profile_label_email">ईमेल</string>
+    <string name="profile_label_phone">फ़ोन</string>
+    <string name="profile_label_status">खाता स्थिति</string>
+    <string name="profile_not_added">जोड़ा नहीं गया</string>
+    <string name="profile_edit_action">प्रोफ़ाइल संपादित करें</string>
+    <string name="profile_save_changes">परिवर्तन सहेजें</string>
+    <string name="profile_change_photo">प्रोफ़ाइल फ़ोटो बदलें</string>
+    <string name="profile_remove_photo">फ़ोटो हटाएं</string>
+    <string name="profile_email_readonly_hint">सत्यापित Google खाता ईमेल (केवल पढ़ने योग्य)</string>
+
+    <!-- Security & PIN Settings -->
+    <string name="security_app_lock_title">ऐप लॉक (डिवाइस पिन)</string>
+    <string name="security_app_lock_subtitle">RentBillBook खोलते समय स्थानीय पिन आवश्यक करें</string>
+    <string name="security_change_pin">ऐप पिन बदलें</string>
+    <string name="security_change_pin_subtitle">अपना 4-अंकों या 6-अंकों का डिवाइस पिन अपडेट करें</string>
+    <string name="security_biometric_title">बायोमेट्रिक अनलॉक</string>
+    <string name="security_biometric_subtitle">समर्थित होने पर फ़िंगरप्रिंट / फ़ेस अनलॉक की अनुमति दें</string>
+    <string name="security_biometric_not_enrolled">डिवाइस सेटिंग्स में कोई फ़िंगरप्रिंट या फ़ेस पंजीकृत नहीं है</string>
+    <string name="security_biometric_not_supported">इस डिवाइस पर समर्थित नहीं है</string>
+    <string name="security_biometric_unavailable">बायोमेट्रिक हार्डवेयर अस्थायी रूप से अनुपलब्ध है</string>
+    <string name="security_auto_lock_title">ऑटो-लॉक टाइमआउट</string>
+    <string name="auto_lock_immediate">तुरंत</string>
+    <string name="auto_lock_1_min">1 मि.</string>
+    <string name="auto_lock_5_min">5 मि.</string>
+    <string name="auto_lock_10_min">10 मि.</string>
+    <string name="auto_lock_30_min">30 मि.</string>
+    <string name="security_keystore_notice">आपका पिन PBKDF2-HMAC-SHA256 से सुरक्षित रूप से हैश किया गया है और केवल इस डिवाइस पर Android Keystore में सुरक्षित है।</string>
+    <string name="security_disable_pin_dialog_title">ऐप लॉक बंद करें?</string>
+    <string name="security_disable_pin_dialog_message">ऐप लॉक सुरक्षा बंद करने के लिए अपना वर्तमान डिवाइस पिन दर्ज करें।</string>
+    <string name="pin_verify_current_heading">वर्तमान पिन सत्यापित करें</string>
+    <string name="pin_verify_current_subtitle">नया पिन सेट करने से पहले अपना मौजूदा पिन दर्ज करें।</string>
+    <string name="pin_enter_new_heading">नया %1$d-अंकों का पिन दर्ज करें</string>
+    <string name="pin_verify_continue">सत्यापित करें और आगे बढ़ें</string>
+    <string name="action_continue">आगे बढ़ें</string>
+    <string name="pin_recovery_notice">अपना डिवाइस पिन सुरक्षित रूप से रीसेट करने के लिए अपने Google खाते से पुनः साइन इन करें।</string>
+    <string name="biometric_prompt_unlock_title">RentBillBook अनलॉक करें</string>
+    <string name="biometric_prompt_unlock_subtitle">फ़िंगरप्रिंट या फ़ेस से अपनी पहचान सत्यापित करें</string>
+    <string name="biometric_prompt_enable_title">बायोमेट्रिक अनलॉक सक्षम करें</string>
+    <string name="biometric_prompt_enable_subtitle">बायोमेट्रिक अनलॉक चालू करने के लिए फ़िंगरप्रिंट या फ़ेस की पुष्टि करें</string>
+    <string name="biometric_use_pin">पिन उपयोग करें</string>
+    <string name="biometric_unlock_action">बायोमेट्रिक से अनलॉक करें</string>
+
+    <!-- Device Management -->
+    <string name="devices_info_banner">अपने RentBillBook खाते में साइन इन Android डिवाइस प्रबंधित करें। डिवाइस हटाने पर उसका भविष्य का क्लाउड सिंक रद्द हो जाता है।</string>
+    <string name="devices_this_device">यह डिवाइस</string>
+    <string name="devices_last_sync">अंतिम सिंक: %1$s</string>
+    <string name="devices_status_label">स्थिति: %1$s</string>
+    <string name="devices_remove_action">हटाएं</string>
+    <string name="devices_remove_dialog_title">%1$s हटाएं?</string>
+    <string name="devices_remove_dialog_message">इस डिवाइस को हटाने से इसका भविष्य का क्लाउड सिंक तुरंत रद्द हो जाएगा। आपके खाते का मौजूदा डेटा सुरक्षित रहेगा।</string>
+    <string name="devices_empty">अभी तक कोई पंजीकृत डिवाइस नहीं मिला।</string>
+
+    <!-- App Language -->
+    <string name="lang_english_title">English</string>
+    <string name="lang_english_preview">Manage properties, bills &amp; payments easily.</string>
+    <string name="lang_hindi_title">हिन्दी (Hindi)</string>
+    <string name="lang_hindi_preview">संपत्ति, बिल और भुगतान आसानी से प्रबंधित करें।</string>
+    <string name="lang_marathi_title">मराठी (Marathi)</string>
+    <string name="lang_marathi_preview">मालमत्ता, बिले आणि पेमेंट्स सहज व्यवस्थापित करा.</string>
+    <string name="lang_apply_action">भाषा लागू करें</string>
+
+    <!-- Notifications -->
+    <string name="notifications_mark_all_read">सभी पढ़ा चिह्नित करें</string>
+    <string name="notifications_group_today">आज</string>
+    <string name="notifications_group_yesterday">कल</string>
+    <string name="notifications_group_earlier">पहले</string>
+
+    <!-- Backup, Restore & Export -->
+    <string name="backup_card_title">डेटा बैकअप</string>
+    <string name="backup_card_subtitle">सभी संपत्तियों, इकाइयों, किरायेदारों, रीडिंग, बिलों और भुगतानों का सुरक्षित JSON बैकअप बनाएं।</string>
+    <string name="backup_last_backup">अंतिम बैकअप: %1$s</string>
+    <string name="backup_never">कभी नहीं</string>
+    <string name="backup_create_action">बैकअप बनाएं</string>
+    <string name="restore_card_title">डेटा रिस्टोर</string>
+    <string name="restore_card_subtitle">पहले से बनाए गए RentBillBook JSON बैकअप से अपना डेटा रिस्टोर करें।</string>
+    <string name="restore_select_placeholder">बैकअप फ़ाइल चुनें (JSON)</string>
+    <string name="restore_choose_file">फ़ाइल चुनें</string>
+    <string name="restore_data_action">डेटा रिस्टोर करें</string>
+    <string name="restore_confirm_title">बैकअप रिस्टोर की पुष्टि करें</string>
+    <string name="restore_confirm_message">क्या आप इस सत्यापित RentBillBook बैकअप से %1$d रिकॉर्ड सुरक्षित रूप से मर्ज करना चाहते हैं?</string>
+    <string name="export_card_title">डेटा निर्यात</string>
+    <string name="export_card_subtitle">रिपोर्ट, लेखांकन या ऑफ़लाइन संग्रह के लिए अपना किराया डेटा निर्यात करें।</string>
+    <string name="export_pdf_title">PDF के रूप में\nनिर्यात करें</string>
+    <string name="export_pdf_sub">(रिपोर्ट)</string>
+    <string name="export_excel_title">Excel के रूप में\nनिर्यात करें</string>
+    <string name="export_excel_sub">(.xlsx)</string>
+    <string name="export_json_title">JSON के रूप में\nनिर्यात करें</string>
+    <string name="export_json_sub">(ऐप डेटा)</string>
+    <string name="export_selected_action">चयनित डेटा निर्यात करें</string>
+    <string name="splash_loading">लोड हो रहा है…</string>
+    <string name="splash_bills_payments">बिल और\nभुगतान</string>
+    <string name="footer_developed_by">द्वारा विकसित</string>
+    <string name="footer_developer_name">The Corporate Developer</string>
+    <string name="app_version_tag">v%1$s</string>
+    <string name="auth_error_network">इंटरनेट कनेक्शन नहीं है। कृपया नेटवर्क जांचें और पुनः प्रयास करें।</string>
+    <string name="auth_sign_in_cancelled">Google साइन-इन रद्द किया गया। पुनः प्रयास करने के लिए टैप करें।</string>
+    <string name="auth_signing_in">साइन इन हो रहा है…</string>
+    <string name="property_total_units">कुल यूनिट</string>
+    <string name="property_search_rooms_hint">रूम, फ्लैट, दुकान या किरायेदार खोजें…</string>
+    <string name="property_search_tenants_hint">किरायेदार का नाम, मोबाइल या रूम खोजें…</string>
+</resources>

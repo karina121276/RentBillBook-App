@@ -1,0 +1,6 @@
+{
+  "name": "RentBillBook",
+  "description": "Rental property management app for landlords to manage properties, rooms, tenants, electricity readings, monthly bills, payments, deposits, receipts, and reports with offline support and cloud sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

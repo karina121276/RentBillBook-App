@@ -1,0 +1,456 @@
+{
+  "entities": {
+    "Landlord": {
+      "title": "Landlord",
+      "description": "Authenticated landlord account profile scoped to Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "landlordId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "profilePhotoPath": { "type": "string" },
+        "preferredLanguage": { "type": "string", "enum": ["en", "hi", "mr"] },
+        "accountStatus": { "type": "string", "enum": ["ACTIVE", "SUSPENDED", "CLEARING", "DELETED"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["landlordId", "fullName", "email", "preferredLanguage", "accountStatus", "createdAt", "updatedAt"]
+    },
+    "UserDevice": {
+      "title": "UserDevice",
+      "description": "Registered Android device belonging to a landlord for sync tracking and revocation.",
+      "type": "object",
+      "properties": {
+        "landlordId": { "type": "string" },
+        "deviceName": { "type": "string" },
+        "platform": { "type": "string" },
+        "registeredAt": { "type": "string", "format": "date-time" },
+        "lastActiveAt": { "type": "string", "format": "date-time" },
+        "lastSuccessfulSyncAt": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["ACTIVE", "REVOKED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["landlordId", "deviceName", "platform", "status", "createdAt", "updatedAt"]
+    },
+    "Property": {
+      "title": "Property",
+      "description": "Rental building or complex owned by a landlord.",
+      "type": "object",
+      "properties": {
+        "landlordId": { "type": "string" },
+        "propertyName": { "type": "string" },
+        "address": { "type": "string" },
+        "propertyType": { "type": "string" },
+        "totalUnits": { "type": "integer" },
+        "floorCount": { "type": "integer" },
+        "photoPath": { "type": "string" },
+        "notes": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["landlordId", "propertyName", "address", "propertyType", "totalUnits", "active", "createdAt", "updatedAt"]
+    },
+    "Unit": {
+      "title": "Unit",
+      "description": "Individual room, flat, shop, or office inside a property.",
+      "type": "object",
+      "properties": {
+        "landlordId": { "type": "string" },
+        "propertyId": { "type": "string" },
+        "unitName": { "type": "string" },
+        "unitType": { "type": "string", "enum": ["ROOM", "FLAT", "SHOP", "OFFICE"] },
+        "floor": { "type": "string" },
+        "monthlyRentPaise": { "type": "integer" },
+        "electricityRatePaise": { "type": "integer" },
+        "meterApplicable": { "type": "boolean" },
+        "meterNumber": { "type": "string" },
+        "occupancyStatus": { "type": "string", "enum": ["VACANT", "OCCUPIED"] },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["landlordId", "propertyId", "unitName", "unitType", "monthlyRentPaise", "electricityRatePaise", "meterApplicable", "occupancyStatus", "createdAt", "updatedAt"]
+    },
+    "Tenant": {
+      "title": "Tenant",
+      "description": "Tenant profile managed by the landlord.",
+      "type": "object",
+      "properties": {
+        "landlordId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "mobileNumber": { "type": "string" },
+        "tenantType": { "type": "string", "enum": ["INDIVIDUAL", "FAMILY", "BACHELORS", "OFFICIALS", "BUSINESS"] },
+        "memberCount": { "type": "integer" },
+        "profilePhotoPath": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["landlordId", "fullName", "mobileNumber", "tenantType", "memberCount", "createdAt", "updatedAt"]
+    },
+    "Tenancy": {
+      "title": "Tenancy",
+      "description": "Active or historical assignment of a tenant to a unit.",
+      "type": "object",
+      "properties": {
+        "landlordId": { "type": "string" },
+        "propertyId": { "type": "string" },
+        "unitId": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "moveInDate": { "type": "string" },
+        "moveOutDate": { "type": "string" },
+        "monthlyRentPaise": { "type": "integer" },
+        "electricityRatePaise": { "type": "integer" },
+        "initialMeterReading": { "type": "integer" },
+        "initialReadingDocumentId": { "type": "string" },
+        "depositAmountPaise": { "type": "integer" },
+        "depositReceivedDate": { "type": "string" },
+        "depositStatus": { "type": "string", "enum": ["PAID", "UNPAID"] },
+        "tenancyStatus": { "type": "string", "enum": ["ACTIVE", "MOVED_OUT"] },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["landlordId", "propertyId", "unitId", "tenantId", "moveInDate", "monthlyRentPaise", "electricityRatePaise", "initialMeterReading", "depositAmountPaise", "tenancyStatus", "createdAt", "updatedAt"]
+    },
+    "Meter": {
+      "title": "Meter",
+      "description": "Electricity meter linked to a unit.",
+      "type": "object",
+      "properties": {
+        "landlordId": { "type": "string" },
+        "unitId": { "type": "string" },
+        "meterNumber": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["landlordId", "unitId", "meterNumber", "active", "createdAt"]
+    },
+    "RateHistory": {
+      "title": "RateHistory",
+      "description": "Effective-dated electricity rate history for a property or specific unit.",
+      "type": "object",
+      "properties": {
+        "landlordId": { "type": "string" },
+        "propertyId": { "type": "string" },
+        "unitId": { "type": "string" },
+        "rateType": { "type": "string", "enum": ["PROPERTY_DEFAULT", "UNIT_SPECIFIC"] },
+        "amountPaise": { "type": "integer" },
+        "effectiveFrom": { "type": "string" },
+        "effectiveTo": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["landlordId", "propertyId", "rateType", "amountPaise", "effectiveFrom", "createdAt"]
+    },
+    "MeterReading": {
+      "title": "MeterReading",
+      "description": "Recorded electricity meter reading and computed charge.",
+      "type": "object",
+      "properties": {
+        "landlordId": { "type": "string" },
+        "propertyId": { "type": "string" },
+        "unitId": { "type": "string" },
+        "tenancyId": { "type": "string" },
+        "previousReading": { "type": "integer" },
+        "currentReading": { "type": "integer" },
+        "unitsConsumed": { "type": "integer" },
+        "ratePaise": { "type": "integer" },
+        "electricityAmountPaise": { "type": "integer" },
+        "readingDate": { "type": "string" },
+        "photoDocumentId": { "type": "string" },
+        "billId": { "type": "string" },
+        "billingPeriodStart": { "type": "string" },
+        "billingPeriodEnd": { "type": "string" },
+        "correctionStatus": { "type": "string", "enum": ["NORMAL", "METER_RESET", "CORRECTED"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["landlordId", "propertyId", "unitId", "tenancyId", "previousReading", "currentReading", "unitsConsumed", "ratePaise", "electricityAmountPaise", "readingDate", "correctionStatus", "createdAt"]
+    },
+    "Bill": {
+      "title": "Bill",
+      "description": "Monthly or final rental bill with immutable snapshots once paid.",
+      "type": "object",
+      "properties": {
+        "landlordId": { "type": "string" },
+        "billNumber": { "type": "string" },
+        "propertyId": { "type": "string" },
+        "unitId": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "tenancyId": { "type": "string" },
+        "billingPeriodStart": { "type": "string" },
+        "billingPeriodEnd": { "type": "string" },
+        "billDate": { "type": "string" },
+        "rentAmountPaise": { "type": "integer" },
+        "electricityAmountPaise": { "type": "integer" },
+        "previousOutstandingPaise": { "type": "integer" },
+        "totalCurrentChargesPaise": { "type": "integer" },
+        "totalPayablePaise": { "type": "integer" },
+        "totalPaidPaise": { "type": "integer" },
+        "remainingAmountPaise": { "type": "integer" },
+        "status": { "type": "string", "enum": ["NOT_PAID", "PARTIALLY_PAID", "PAID"] },
+        "calculationSnapshot": { "type": "string" },
+        "correctionVersion": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["landlordId", "billNumber", "propertyId", "unitId", "tenantId", "tenancyId", "billingPeriodStart", "billingPeriodEnd", "billDate", "rentAmountPaise", "electricityAmountPaise", "previousOutstandingPaise", "totalCurrentChargesPaise", "totalPayablePaise", "totalPaidPaise", "remainingAmountPaise", "status", "correctionVersion", "createdAt", "updatedAt"]
+    },
+    "BillLineItem": {
+      "title": "BillLineItem",
+      "description": "Auditable line item belonging to a bill.",
+      "type": "object",
+      "properties": {
+        "landlordId": { "type": "string" },
+        "billId": { "type": "string" },
+        "itemType": { "type": "string", "enum": ["RENT", "ELECTRICITY", "PREVIOUS_OUTSTANDING", "ADJUSTMENT"] },
+        "description": { "type": "string" },
+        "quantity": { "type": "integer" },
+        "unitRatePaise": { "type": "integer" },
+        "amountPaise": { "type": "integer" },
+        "referenceId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["landlordId", "billId", "itemType", "description", "quantity", "unitRatePaise", "amountPaise", "createdAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Immutable payment transaction with idempotency key and reversal support.",
+      "type": "object",
+      "properties": {
+        "landlordId": { "type": "string" },
+        "paymentNumber": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "unitId": { "type": "string" },
+        "billId": { "type": "string" },
+        "amountPaise": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["CASH", "UPI", "BANK_TRANSFER", "CHEQUE", "OTHER"] },
+        "paymentDate": { "type": "string" },
+        "recordedAt": { "type": "string" },
+        "transactionReference": { "type": "string" },
+        "notes": { "type": "string" },
+        "proofDocumentId": { "type": "string" },
+        "syncStatus": { "type": "string", "enum": ["SYNCED", "PENDING_SYNC", "SYNC_FAILED", "NEEDS_ATTENTION"] },
+        "paymentStatus": { "type": "string", "enum": ["ACCEPTED", "PENDING", "REVERSED", "REJECTED"] },
+        "receiptId": { "type": "string" },
+        "idempotencyKey": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["landlordId", "paymentNumber", "tenantId", "unitId", "billId", "amountPaise", "paymentMethod", "paymentDate", "recordedAt", "syncStatus", "paymentStatus", "idempotencyKey", "createdAt", "updatedAt"]
+    },
+    "PaymentAllocation": {
+      "title": "PaymentAllocation",
+      "description": "Append-only ledger record allocating a payment to an original bill.",
+      "type": "object",
+      "properties": {
+        "landlordId": { "type": "string" },
+        "paymentId": { "type": "string" },
+        "originalBillId": { "type": "string" },
+        "allocatedAmountPaise": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["landlordId", "paymentId", "originalBillId", "allocatedAmountPaise", "createdAt"]
+    },
+    "Deposit": {
+      "title": "Deposit",
+      "description": "Security deposit received and refund tracking separate from rental income.",
+      "type": "object",
+      "properties": {
+        "landlordId": { "type": "string" },
+        "tenancyId": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "unitId": { "type": "string" },
+        "depositAmountPaise": { "type": "integer" },
+        "receivedDate": { "type": "string" },
+        "refundAmountPaise": { "type": "integer" },
+        "refundDate": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "REFUNDED", "PARTIALLY_REFUNDED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["landlordId", "tenancyId", "tenantId", "unitId", "depositAmountPaise", "receivedDate", "refundAmountPaise", "status", "createdAt", "updatedAt"]
+    },
+    "Document": {
+      "title": "Document",
+      "description": "Metadata for private landlord documents, agreements, meter photos, and payment proofs.",
+      "type": "object",
+      "properties": {
+        "landlordId": { "type": "string" },
+        "propertyId": { "type": "string" },
+        "unitId": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "tenancyId": { "type": "string" },
+        "billId": { "type": "string" },
+        "paymentId": { "type": "string" },
+        "documentType": { "type": "string", "enum": ["ID_PROOF", "AGREEMENT", "METER_PHOTO", "PAYMENT_PROOF", "PROPERTY_PHOTO", "OTHER"] },
+        "fileName": { "type": "string" },
+        "storagePath": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "fileSize": { "type": "integer" },
+        "uploadStatus": { "type": "string", "enum": ["LOCAL_ONLY", "PENDING_UPLOAD", "UPLOADED", "FAILED"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["landlordId", "documentType", "fileName", "storagePath", "mimeType", "fileSize", "uploadStatus", "createdAt"]
+    },
+    "Receipt": {
+      "title": "Receipt",
+      "description": "Unique payment receipt issued for an accepted payment.",
+      "type": "object",
+      "properties": {
+        "landlordId": { "type": "string" },
+        "receiptNumber": { "type": "string" },
+        "paymentId": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "billId": { "type": "string" },
+        "amountPaise": { "type": "integer" },
+        "receiptDate": { "type": "string" },
+        "pdfStoragePath": { "type": "string" },
+        "status": { "type": "string", "enum": ["PROVISIONAL", "ISSUED", "VOIDED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["landlordId", "receiptNumber", "paymentId", "tenantId", "billId", "amountPaise", "receiptDate", "status", "createdAt", "updatedAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Landlord activity and sync notification record.",
+      "type": "object",
+      "properties": {
+        "landlordId": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "notificationType": { "type": "string", "enum": ["PAYMENT_RECEIVED", "BILL_GENERATED", "METER_READING", "NEW_TENANT", "DEPOSIT_RECEIVED", "BACKUP_SYNC", "READING_REMINDER", "BILL_REMINDER"] },
+        "relatedEntityId": { "type": "string" },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["landlordId", "title", "message", "notificationType", "read", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable audit log entry for financial and account operations.",
+      "type": "object",
+      "properties": {
+        "landlordId": { "type": "string" },
+        "entityType": { "type": "string" },
+        "entityId": { "type": "string" },
+        "actionType": { "type": "string" },
+        "previousValues": { "type": "string" },
+        "newValues": { "type": "string" },
+        "performedBy": { "type": "string" },
+        "deviceId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["landlordId", "entityType", "entityId", "actionType", "performedBy", "deviceId", "createdAt"]
+    },
+    "TenancyReminder": {
+      "title": "TenancyReminder",
+      "description": "Synced monthly electricity reading and bill generation reminder state per active tenancy cycle.",
+      "type": "object",
+      "properties": {
+        "landlordId": { "type": "string" },
+        "tenancyId": { "type": "string" },
+        "propertyId": { "type": "string" },
+        "unitId": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "cycleKey": { "type": "string" },
+        "billingPeriodStart": { "type": "string" },
+        "billingPeriodEnd": { "type": "string" },
+        "dueDate": { "type": "string" },
+        "stage": { "type": "string", "enum": ["READING_PENDING", "BILL_PENDING", "COMPLETED", "CANCELLED"] },
+        "readingCompleted": { "type": "boolean" },
+        "billCompleted": { "type": "boolean" },
+        "readingId": { "type": "string" },
+        "billId": { "type": "string" },
+        "lastNotifiedSlotKey": { "type": "string" },
+        "lastNotifiedDate": { "type": "string" },
+        "dailySentCount": { "type": "integer" },
+        "lastNotifiedDeviceId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["landlordId", "tenancyId", "propertyId", "unitId", "tenantId", "cycleKey", "billingPeriodStart", "billingPeriodEnd", "dueDate", "stage", "readingCompleted", "billCompleted", "dailySentCount", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/landlords/{landlordId}": {
+      "schema": { "$ref": "#/entities/Landlord" },
+      "description": "Landlord account root document."
+    },
+    "/landlords/{landlordId}/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/UserDevice" },
+      "description": "Registered devices for the landlord."
+    },
+    "/landlords/{landlordId}/properties/{propertyId}": {
+      "schema": { "$ref": "#/entities/Property" },
+      "description": "Properties owned by the landlord."
+    },
+    "/landlords/{landlordId}/units/{unitId}": {
+      "schema": { "$ref": "#/entities/Unit" },
+      "description": "Units (rooms, flats, shops, offices) owned by the landlord."
+    },
+    "/landlords/{landlordId}/tenants/{tenantId}": {
+      "schema": { "$ref": "#/entities/Tenant" },
+      "description": "Tenants managed by the landlord."
+    },
+    "/landlords/{landlordId}/tenancies/{tenancyId}": {
+      "schema": { "$ref": "#/entities/Tenancy" },
+      "description": "Active and historical tenancies."
+    },
+    "/landlords/{landlordId}/meters/{meterId}": {
+      "schema": { "$ref": "#/entities/Meter" },
+      "description": "Electricity meters attached to units."
+    },
+    "/landlords/{landlordId}/rateHistory/{rateId}": {
+      "schema": { "$ref": "#/entities/RateHistory" },
+      "description": "Effective-dated electricity rate history."
+    },
+    "/landlords/{landlordId}/meterReadings/{readingId}": {
+      "schema": { "$ref": "#/entities/MeterReading" },
+      "description": "Recorded electricity meter readings."
+    },
+    "/landlords/{landlordId}/bills/{billId}": {
+      "schema": { "$ref": "#/entities/Bill" },
+      "description": "Generated monthly and move-out bills."
+    },
+    "/landlords/{landlordId}/billLineItems/{lineItemId}": {
+      "schema": { "$ref": "#/entities/BillLineItem" },
+      "description": "Auditable line items for generated bills."
+    },
+    "/landlords/{landlordId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Payment ledger records."
+    },
+    "/landlords/{landlordId}/paymentAllocations/{allocationId}": {
+      "schema": { "$ref": "#/entities/PaymentAllocation" },
+      "description": "Append-only payment-to-bill allocation ledger."
+    },
+    "/landlords/{landlordId}/deposits/{depositId}": {
+      "schema": { "$ref": "#/entities/Deposit" },
+      "description": "Security deposits and refund history."
+    },
+    "/landlords/{landlordId}/documents/{documentId}": {
+      "schema": { "$ref": "#/entities/Document" },
+      "description": "Private document metadata records."
+    },
+    "/landlords/{landlordId}/receipts/{receiptId}": {
+      "schema": { "$ref": "#/entities/Receipt" },
+      "description": "Payment receipts."
+    },
+    "/landlords/{landlordId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Landlord activity notifications."
+    },
+    "/landlords/{landlordId}/auditLogs/{auditId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable financial and security audit trail."
+    },
+    "/landlords/{landlordId}/tenancyReminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/TenancyReminder" },
+      "description": "Monthly electricity reading & bill generation reminder state per tenancy cycle."
+    }
+  }
+}

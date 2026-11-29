@@ -1,0 +1,722 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core helper primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(landlordId) {
+      return isSignedIn() && request.auth.uid == landlordId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidOptString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidOptId(data, field) {
+      return !(field in data) || isValidId(data[field]);
+    }
+
+    function isValidReqString(data, field, minLen, maxLen) {
+      return (field in data) && data[field] is string && data[field].size() >= minLen && data[field].size() <= maxLen;
+    }
+
+    function isValidNonNegInt(data, field) {
+      return (field in data) && data[field] is int && data[field] >= 0;
+    }
+
+    // --- ENTITY VALIDATION BLUEPRINTS ---
+
+    function isClearingData(landlordId) {
+      return isOwner(landlordId) &&
+             exists(/databases/$(database)/documents/landlords/$(landlordId)) &&
+             get(/databases/$(database)/documents/landlords/$(landlordId)).data.accountStatus == 'CLEARING';
+    }
+
+    function isValidLandlord(data, landlordId) {
+      return data.landlordId == landlordId &&
+             isValidReqString(data, 'fullName', 1, 120) &&
+             isValidReqString(data, 'email', 3, 180) &&
+             isValidOptString(data, 'phone', 30) &&
+             isValidOptString(data, 'profilePhotoPath', 500) &&
+             data.preferredLanguage in ['en', 'hi', 'mr'] &&
+             data.accountStatus in ['ACTIVE', 'SUSPENDED', 'CLEARING', 'DELETED'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt) &&
+             data.keys().hasOnly([
+               'landlordId', 'fullName', 'email', 'phone', 'profilePhotoPath',
+               'preferredLanguage', 'accountStatus', 'createdAt', 'updatedAt'
+             ]);
+    }
+
+    function isValidDevice(data, landlordId) {
+      return data.landlordId == landlordId &&
+             isValidReqString(data, 'deviceName', 1, 120) &&
+             isValidReqString(data, 'platform', 1, 40) &&
+             data.status in ['ACTIVE', 'REVOKED'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt) &&
+             (!('registeredAt' in data) || isValidTimestamp(data.registeredAt)) &&
+             (!('lastActiveAt' in data) || isValidTimestamp(data.lastActiveAt)) &&
+             (!('lastSuccessfulSyncAt' in data) || isValidTimestamp(data.lastSuccessfulSyncAt)) &&
+             data.keys().hasOnly([
+               'landlordId', 'deviceName', 'platform', 'registeredAt',
+               'lastActiveAt', 'lastSuccessfulSyncAt', 'status', 'createdAt', 'updatedAt'
+             ]);
+    }
+
+    function isValidProperty(data, landlordId) {
+      return data.landlordId == landlordId &&
+             isValidReqString(data, 'propertyName', 1, 120) &&
+             isValidReqString(data, 'address', 1, 300) &&
+             isValidReqString(data, 'propertyType', 1, 60) &&
+             isValidNonNegInt(data, 'totalUnits') &&
+             data.totalUnits <= 10000 &&
+             (!('floorCount' in data) || (data.floorCount is int && data.floorCount >= 0 && data.floorCount <= 200)) &&
+             isValidOptString(data, 'photoPath', 500) &&
+             isValidOptString(data, 'notes', 1000) &&
+             data.active is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt) &&
+             data.keys().hasOnly([
+               'landlordId', 'propertyName', 'address', 'propertyType', 'totalUnits',
+               'floorCount', 'photoPath', 'notes', 'active', 'createdAt', 'updatedAt'
+             ]);
+    }
+
+    function isValidUnit(data, landlordId) {
+      return data.landlordId == landlordId &&
+             isValidId(data.propertyId) &&
+             isValidReqString(data, 'unitName', 1, 80) &&
+             data.unitType in ['ROOM', 'FLAT', 'SHOP', 'OFFICE'] &&
+             isValidOptString(data, 'floor', 40) &&
+             isValidNonNegInt(data, 'monthlyRentPaise') &&
+             isValidNonNegInt(data, 'electricityRatePaise') &&
+             data.meterApplicable is bool &&
+             isValidOptString(data, 'meterNumber', 60) &&
+             data.occupancyStatus in ['VACANT', 'OCCUPIED'] &&
+             isValidOptString(data, 'notes', 1000) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt) &&
+             data.keys().hasOnly([
+               'landlordId', 'propertyId', 'unitName', 'unitType', 'floor',
+               'monthlyRentPaise', 'electricityRatePaise', 'meterApplicable',
+               'meterNumber', 'occupancyStatus', 'notes', 'createdAt', 'updatedAt'
+             ]);
+    }
+
+    function isValidTenant(data, landlordId) {
+      return data.landlordId == landlordId &&
+             isValidReqString(data, 'fullName', 1, 120) &&
+             isValidReqString(data, 'mobileNumber', 5, 30) &&
+             data.tenantType in ['INDIVIDUAL', 'FAMILY', 'BACHELORS', 'OFFICIALS', 'BUSINESS'] &&
+             data.memberCount is int && data.memberCount >= 1 && data.memberCount <= 100 &&
+             isValidOptString(data, 'profilePhotoPath', 500) &&
+             isValidOptString(data, 'notes', 1000) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt) &&
+             data.keys().hasOnly([
+               'landlordId', 'fullName', 'mobileNumber', 'tenantType',
+               'memberCount', 'profilePhotoPath', 'notes', 'createdAt', 'updatedAt'
+             ]);
+    }
+
+    function isValidTenancy(data, landlordId) {
+      return data.landlordId == landlordId &&
+             isValidId(data.propertyId) &&
+             isValidId(data.unitId) &&
+             isValidId(data.tenantId) &&
+             isValidReqString(data, 'moveInDate', 8, 30) &&
+             isValidOptString(data, 'moveOutDate', 30) &&
+             isValidNonNegInt(data, 'monthlyRentPaise') &&
+             isValidNonNegInt(data, 'electricityRatePaise') &&
+             isValidNonNegInt(data, 'initialMeterReading') &&
+             isValidOptString(data, 'initialReadingDocumentId', 128) &&
+             isValidNonNegInt(data, 'depositAmountPaise') &&
+             isValidOptString(data, 'depositReceivedDate', 30) &&
+             (!('depositStatus' in data) || data.depositStatus in ['PAID', 'UNPAID']) &&
+             data.tenancyStatus in ['ACTIVE', 'MOVED_OUT'] &&
+             isValidOptString(data, 'notes', 1000) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt) &&
+             data.keys().hasOnly([
+               'landlordId', 'propertyId', 'unitId', 'tenantId', 'moveInDate',
+               'moveOutDate', 'monthlyRentPaise', 'electricityRatePaise',
+               'initialMeterReading', 'initialReadingDocumentId',
+               'depositAmountPaise', 'depositReceivedDate', 'depositStatus',
+               'tenancyStatus', 'notes', 'createdAt', 'updatedAt'
+             ]);
+    }
+
+    function isValidMeter(data, landlordId) {
+      return data.landlordId == landlordId &&
+             isValidId(data.unitId) &&
+             isValidReqString(data, 'meterNumber', 1, 60) &&
+             data.active is bool &&
+             isValidTimestamp(data.createdAt) &&
+             data.keys().hasOnly(['landlordId', 'unitId', 'meterNumber', 'active', 'createdAt']);
+    }
+
+    function isValidRateHistory(data, landlordId) {
+      return data.landlordId == landlordId &&
+             isValidId(data.propertyId) &&
+             (!('unitId' in data) || isValidId(data.unitId)) &&
+             data.rateType in ['PROPERTY_DEFAULT', 'UNIT_SPECIFIC'] &&
+             isValidNonNegInt(data, 'amountPaise') &&
+             isValidReqString(data, 'effectiveFrom', 8, 30) &&
+             isValidOptString(data, 'effectiveTo', 30) &&
+             isValidTimestamp(data.createdAt) &&
+             data.keys().hasOnly([
+               'landlordId', 'propertyId', 'unitId', 'rateType',
+               'amountPaise', 'effectiveFrom', 'effectiveTo', 'createdAt'
+             ]);
+    }
+
+    function isValidMeterReading(data, landlordId) {
+      return data.landlordId == landlordId &&
+             isValidId(data.propertyId) &&
+             isValidId(data.unitId) &&
+             isValidId(data.tenancyId) &&
+             isValidNonNegInt(data, 'previousReading') &&
+             isValidNonNegInt(data, 'currentReading') &&
+             isValidNonNegInt(data, 'unitsConsumed') &&
+             isValidNonNegInt(data, 'ratePaise') &&
+             isValidNonNegInt(data, 'electricityAmountPaise') &&
+             isValidReqString(data, 'readingDate', 8, 30) &&
+             isValidOptString(data, 'photoDocumentId', 128) &&
+             isValidOptString(data, 'billId', 128) &&
+             isValidOptString(data, 'billingPeriodStart', 30) &&
+             isValidOptString(data, 'billingPeriodEnd', 30) &&
+             data.correctionStatus in ['NORMAL', 'METER_RESET', 'CORRECTED'] &&
+             (data.correctionStatus == 'METER_RESET' || data.currentReading >= data.previousReading) &&
+             data.electricityAmountPaise == data.unitsConsumed * data.ratePaise &&
+             isValidTimestamp(data.createdAt) &&
+             data.keys().hasOnly([
+               'landlordId', 'propertyId', 'unitId', 'tenancyId',
+               'previousReading', 'currentReading', 'unitsConsumed',
+               'ratePaise', 'electricityAmountPaise', 'readingDate',
+               'photoDocumentId', 'billId', 'billingPeriodStart', 'billingPeriodEnd',
+               'correctionStatus', 'createdAt'
+             ]);
+    }
+
+    function isValidBill(data, landlordId) {
+      return data.landlordId == landlordId &&
+             isValidReqString(data, 'billNumber', 3, 60) &&
+             isValidId(data.propertyId) &&
+             isValidId(data.unitId) &&
+             isValidId(data.tenantId) &&
+             isValidId(data.tenancyId) &&
+             isValidReqString(data, 'billingPeriodStart', 8, 30) &&
+             isValidReqString(data, 'billingPeriodEnd', 8, 30) &&
+             isValidReqString(data, 'billDate', 8, 30) &&
+             isValidNonNegInt(data, 'rentAmountPaise') &&
+             isValidNonNegInt(data, 'electricityAmountPaise') &&
+             isValidNonNegInt(data, 'previousOutstandingPaise') &&
+             isValidNonNegInt(data, 'totalCurrentChargesPaise') &&
+             isValidNonNegInt(data, 'totalPayablePaise') &&
+             isValidNonNegInt(data, 'totalPaidPaise') &&
+             isValidNonNegInt(data, 'remainingAmountPaise') &&
+             data.totalCurrentChargesPaise == data.rentAmountPaise + data.electricityAmountPaise &&
+             data.totalPayablePaise == data.totalCurrentChargesPaise + data.previousOutstandingPaise &&
+             data.totalPaidPaise <= data.totalPayablePaise &&
+             data.remainingAmountPaise == data.totalPayablePaise - data.totalPaidPaise &&
+             data.status in ['NOT_PAID', 'PARTIALLY_PAID', 'PAID'] &&
+             isValidOptString(data, 'calculationSnapshot', 4000) &&
+             data.correctionVersion is int && data.correctionVersion >= 1 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt) &&
+             data.keys().hasOnly([
+               'landlordId', 'billNumber', 'propertyId', 'unitId', 'tenantId', 'tenancyId',
+               'billingPeriodStart', 'billingPeriodEnd', 'billDate',
+               'rentAmountPaise', 'electricityAmountPaise', 'previousOutstandingPaise',
+               'totalCurrentChargesPaise', 'totalPayablePaise', 'totalPaidPaise',
+               'remainingAmountPaise', 'status', 'calculationSnapshot',
+               'correctionVersion', 'createdAt', 'updatedAt'
+             ]);
+    }
+
+    function isValidBillLineItem(data, landlordId) {
+      return data.landlordId == landlordId &&
+             isValidId(data.billId) &&
+             data.itemType in ['RENT', 'ELECTRICITY', 'PREVIOUS_OUTSTANDING', 'ADJUSTMENT'] &&
+             isValidReqString(data, 'description', 1, 200) &&
+             isValidNonNegInt(data, 'quantity') &&
+             isValidNonNegInt(data, 'unitRatePaise') &&
+             isValidNonNegInt(data, 'amountPaise') &&
+             isValidOptString(data, 'referenceId', 128) &&
+             isValidTimestamp(data.createdAt) &&
+             data.keys().hasOnly([
+               'landlordId', 'billId', 'itemType', 'description',
+               'quantity', 'unitRatePaise', 'amountPaise', 'referenceId', 'createdAt'
+             ]);
+    }
+
+    function isValidPayment(data, landlordId) {
+      return data.landlordId == landlordId &&
+             isValidReqString(data, 'paymentNumber', 3, 60) &&
+             isValidId(data.tenantId) &&
+             isValidId(data.unitId) &&
+             isValidId(data.billId) &&
+             data.amountPaise is int && data.amountPaise > 0 &&
+             data.paymentMethod in ['CASH', 'UPI', 'BANK_TRANSFER', 'CHEQUE', 'OTHER'] &&
+             isValidReqString(data, 'paymentDate', 8, 30) &&
+             isValidReqString(data, 'recordedAt', 8, 40) &&
+             isValidOptString(data, 'transactionReference', 120) &&
+             isValidOptString(data, 'notes', 500) &&
+             isValidOptString(data, 'proofDocumentId', 128) &&
+             data.syncStatus in ['SYNCED', 'PENDING_SYNC', 'SYNC_FAILED', 'NEEDS_ATTENTION'] &&
+             data.paymentStatus in ['ACCEPTED', 'PENDING', 'REVERSED', 'REJECTED'] &&
+             isValidOptString(data, 'receiptId', 128) &&
+             isValidReqString(data, 'idempotencyKey', 6, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt) &&
+             data.keys().hasOnly([
+               'landlordId', 'paymentNumber', 'tenantId', 'unitId', 'billId',
+               'amountPaise', 'paymentMethod', 'paymentDate', 'recordedAt',
+               'transactionReference', 'notes', 'proofDocumentId', 'syncStatus',
+               'paymentStatus', 'receiptId', 'idempotencyKey', 'createdAt', 'updatedAt'
+             ]);
+    }
+
+    function isValidPaymentAllocation(data, landlordId) {
+      return data.landlordId == landlordId &&
+             isValidId(data.paymentId) &&
+             isValidId(data.originalBillId) &&
+             data.allocatedAmountPaise is int && data.allocatedAmountPaise > 0 &&
+             isValidTimestamp(data.createdAt) &&
+             data.keys().hasOnly([
+               'landlordId', 'paymentId', 'originalBillId', 'allocatedAmountPaise', 'createdAt'
+             ]);
+    }
+
+    function isValidDeposit(data, landlordId) {
+      return data.landlordId == landlordId &&
+             isValidId(data.tenancyId) &&
+             isValidId(data.tenantId) &&
+             isValidId(data.unitId) &&
+             isValidNonNegInt(data, 'depositAmountPaise') &&
+             isValidReqString(data, 'receivedDate', 8, 30) &&
+             isValidNonNegInt(data, 'refundAmountPaise') &&
+             data.refundAmountPaise <= data.depositAmountPaise &&
+             isValidOptString(data, 'refundDate', 30) &&
+             data.status in ['ACTIVE', 'REFUNDED', 'PARTIALLY_REFUNDED'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt) &&
+             data.keys().hasOnly([
+               'landlordId', 'tenancyId', 'tenantId', 'unitId',
+               'depositAmountPaise', 'receivedDate', 'refundAmountPaise',
+               'refundDate', 'status', 'createdAt', 'updatedAt'
+             ]);
+    }
+
+    function isValidDocument(data, landlordId) {
+      return data.landlordId == landlordId &&
+             isValidOptString(data, 'propertyId', 128) &&
+             isValidOptString(data, 'unitId', 128) &&
+             isValidOptString(data, 'tenantId', 128) &&
+             isValidOptString(data, 'tenancyId', 128) &&
+             isValidOptString(data, 'billId', 128) &&
+             isValidOptString(data, 'paymentId', 128) &&
+             data.documentType in ['ID_PROOF', 'AGREEMENT', 'METER_PHOTO', 'PAYMENT_PROOF', 'PROPERTY_PHOTO', 'OTHER'] &&
+             isValidReqString(data, 'fileName', 1, 200) &&
+             isValidReqString(data, 'storagePath', 1, 500) &&
+             isValidReqString(data, 'mimeType', 3, 100) &&
+             isValidNonNegInt(data, 'fileSize') &&
+             data.fileSize <= 10485760 &&
+             data.uploadStatus in ['LOCAL_ONLY', 'PENDING_UPLOAD', 'UPLOADED', 'FAILED'] &&
+             isValidTimestamp(data.createdAt) &&
+             data.keys().hasOnly([
+               'landlordId', 'propertyId', 'unitId', 'tenantId', 'tenancyId',
+               'billId', 'paymentId', 'documentType', 'fileName', 'storagePath',
+               'mimeType', 'fileSize', 'uploadStatus', 'createdAt'
+             ]);
+    }
+
+    function isValidReceipt(data, landlordId) {
+      return data.landlordId == landlordId &&
+             isValidReqString(data, 'receiptNumber', 3, 60) &&
+             isValidId(data.paymentId) &&
+             isValidId(data.tenantId) &&
+             isValidId(data.billId) &&
+             data.amountPaise is int && data.amountPaise > 0 &&
+             isValidReqString(data, 'receiptDate', 8, 30) &&
+             isValidOptString(data, 'pdfStoragePath', 500) &&
+             data.status in ['PROVISIONAL', 'ISSUED', 'VOIDED'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt) &&
+             data.keys().hasOnly([
+               'landlordId', 'receiptNumber', 'paymentId', 'tenantId', 'billId',
+               'amountPaise', 'receiptDate', 'pdfStoragePath', 'status',
+               'createdAt', 'updatedAt'
+             ]);
+    }
+
+    function isValidNotification(data, landlordId) {
+      return data.landlordId == landlordId &&
+             isValidReqString(data, 'title', 1, 140) &&
+             isValidReqString(data, 'message', 1, 500) &&
+             data.notificationType in ['PAYMENT_RECEIVED', 'BILL_GENERATED', 'METER_READING', 'NEW_TENANT', 'DEPOSIT_RECEIVED', 'BACKUP_SYNC', 'READING_REMINDER', 'BILL_REMINDER'] &&
+             isValidOptString(data, 'relatedEntityId', 128) &&
+             data.read is bool &&
+             isValidTimestamp(data.createdAt) &&
+             data.keys().hasOnly([
+               'landlordId', 'title', 'message', 'notificationType',
+               'relatedEntityId', 'read', 'createdAt'
+             ]);
+    }
+
+    function isValidTenancyReminder(data, landlordId) {
+      return data.landlordId == landlordId &&
+             isValidId(data.tenancyId) &&
+             isValidId(data.propertyId) &&
+             isValidId(data.unitId) &&
+             isValidId(data.tenantId) &&
+             isValidReqString(data, 'cycleKey', 7, 16) &&
+             isValidReqString(data, 'billingPeriodStart', 8, 30) &&
+             isValidReqString(data, 'billingPeriodEnd', 8, 30) &&
+             isValidReqString(data, 'dueDate', 8, 30) &&
+             data.stage in ['READING_PENDING', 'BILL_PENDING', 'COMPLETED', 'CANCELLED'] &&
+             data.readingCompleted is bool &&
+             data.billCompleted is bool &&
+             isValidOptId(data, 'readingId') &&
+             isValidOptId(data, 'billId') &&
+             isValidOptString(data, 'lastNotifiedSlotKey', 64) &&
+             isValidOptString(data, 'lastNotifiedDate', 30) &&
+             data.dailySentCount is int && data.dailySentCount >= 0 && data.dailySentCount <= 2 &&
+             isValidOptString(data, 'lastNotifiedDeviceId', 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt) &&
+             data.keys().hasOnly([
+               'landlordId', 'tenancyId', 'propertyId', 'unitId', 'tenantId',
+               'cycleKey', 'billingPeriodStart', 'billingPeriodEnd', 'dueDate',
+               'stage', 'readingCompleted', 'billCompleted', 'readingId', 'billId',
+               'lastNotifiedSlotKey', 'lastNotifiedDate', 'dailySentCount',
+               'lastNotifiedDeviceId', 'createdAt', 'updatedAt'
+             ]);
+    }
+
+    function isValidAuditLog(data, landlordId) {
+      return data.landlordId == landlordId &&
+             isValidReqString(data, 'entityType', 1, 60) &&
+             isValidReqString(data, 'entityId', 1, 128) &&
+             isValidReqString(data, 'actionType', 1, 60) &&
+             isValidOptString(data, 'previousValues', 4000) &&
+             isValidOptString(data, 'newValues', 4000) &&
+             data.performedBy == landlordId &&
+             isValidReqString(data, 'deviceId', 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             data.keys().hasOnly([
+               'landlordId', 'entityType', 'entityId', 'actionType',
+               'previousValues', 'newValues', 'performedBy', 'deviceId', 'createdAt'
+             ]);
+    }
+
+    // --- LANDLORD ROOT & SUBCOLLECTIONS ---
+
+    match /landlords/{landlordId} {
+      allow get: if isOwner(landlordId) && isValidId(landlordId);
+      allow list: if false;
+      allow create: if isOwner(landlordId) && isValidId(landlordId) && isValidLandlord(incoming(), landlordId);
+      allow update: if isOwner(landlordId) && isValidId(landlordId) && isValidLandlord(incoming(), landlordId) &&
+                       incoming().landlordId == existing().landlordId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'fullName', 'phone', 'profilePhotoPath', 'preferredLanguage', 'accountStatus', 'updatedAt'
+                       ]);
+      allow delete: if false;
+
+      match /devices/{deviceId} {
+        allow get: if isOwner(landlordId) && isValidId(deviceId);
+        allow list: if isOwner(landlordId);
+        allow create: if isOwner(landlordId) && isValidId(deviceId) && isValidDevice(incoming(), landlordId);
+        allow update: if isOwner(landlordId) && isValidId(deviceId) && isValidDevice(incoming(), landlordId) &&
+                         incoming().landlordId == existing().landlordId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'deviceName', 'lastActiveAt', 'lastSuccessfulSyncAt', 'status', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(landlordId) && isValidId(deviceId);
+      }
+
+      match /properties/{propertyId} {
+        allow get: if isOwner(landlordId) && isValidId(propertyId);
+        allow list: if isOwner(landlordId);
+        allow create: if isOwner(landlordId) && isValidId(propertyId) && isValidProperty(incoming(), landlordId);
+        allow update: if isOwner(landlordId) && isValidId(propertyId) && isValidProperty(incoming(), landlordId) &&
+                         incoming().landlordId == existing().landlordId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'propertyName', 'address', 'propertyType', 'totalUnits',
+                           'floorCount', 'photoPath', 'notes', 'active', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(landlordId) && isValidId(propertyId);
+      }
+
+      match /units/{unitId} {
+        allow get: if isOwner(landlordId) && isValidId(unitId);
+        allow list: if isOwner(landlordId);
+        allow create: if isOwner(landlordId) && isValidId(unitId) && isValidUnit(incoming(), landlordId);
+        allow update: if isOwner(landlordId) && isValidId(unitId) && isValidUnit(incoming(), landlordId) &&
+                         incoming().landlordId == existing().landlordId &&
+                         incoming().propertyId == existing().propertyId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'unitName', 'unitType', 'floor', 'monthlyRentPaise',
+                           'electricityRatePaise', 'meterApplicable', 'meterNumber',
+                           'occupancyStatus', 'notes', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(landlordId) && isValidId(unitId);
+      }
+
+      match /tenants/{tenantId} {
+        allow get: if isOwner(landlordId) && isValidId(tenantId);
+        allow list: if isOwner(landlordId);
+        allow create: if isOwner(landlordId) && isValidId(tenantId) && isValidTenant(incoming(), landlordId);
+        allow update: if isOwner(landlordId) && isValidId(tenantId) && isValidTenant(incoming(), landlordId) &&
+                         incoming().landlordId == existing().landlordId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'fullName', 'mobileNumber', 'tenantType', 'memberCount',
+                           'profilePhotoPath', 'notes', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(landlordId) && isValidId(tenantId);
+      }
+
+      match /tenancies/{tenancyId} {
+        allow get: if isOwner(landlordId) && isValidId(tenancyId);
+        allow list: if isOwner(landlordId);
+        allow create: if isOwner(landlordId) && isValidId(tenancyId) && isValidTenancy(incoming(), landlordId);
+        allow update: if isOwner(landlordId) && isValidId(tenancyId) && isValidTenancy(incoming(), landlordId) &&
+                         incoming().landlordId == existing().landlordId &&
+                         incoming().tenantId == existing().tenantId &&
+                         incoming().createdAt == existing().createdAt && (
+                           (existing().tenancyStatus != 'MOVED_OUT' &&
+                            incoming().diff(existing()).affectedKeys().hasOnly([
+                              'propertyId', 'unitId', 'moveInDate', 'moveOutDate',
+                              'monthlyRentPaise', 'electricityRatePaise',
+                              'initialMeterReading', 'initialReadingDocumentId',
+                              'depositAmountPaise', 'depositReceivedDate', 'depositStatus',
+                              'tenancyStatus', 'notes', 'updatedAt'
+                            ])) ||
+                           (existing().tenancyStatus == 'MOVED_OUT' &&
+                            incoming().tenancyStatus == 'MOVED_OUT' &&
+                            incoming().propertyId == existing().propertyId &&
+                            incoming().unitId == existing().unitId &&
+                            incoming().monthlyRentPaise == existing().monthlyRentPaise &&
+                            incoming().electricityRatePaise == existing().electricityRatePaise &&
+                            incoming().diff(existing()).affectedKeys().hasOnly([
+                              'moveOutDate', 'notes', 'updatedAt'
+                            ]))
+                         );
+        allow delete: if isOwner(landlordId) && isValidId(tenancyId);
+      }
+
+      match /meters/{meterId} {
+        allow get: if isOwner(landlordId) && isValidId(meterId);
+        allow list: if isOwner(landlordId);
+        allow create: if isOwner(landlordId) && isValidId(meterId) && isValidMeter(incoming(), landlordId);
+        allow update: if isOwner(landlordId) && isValidId(meterId) && isValidMeter(incoming(), landlordId) &&
+                         incoming().landlordId == existing().landlordId &&
+                         incoming().unitId == existing().unitId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['meterNumber', 'active']);
+        allow delete: if isClearingData(landlordId);
+      }
+
+      match /rateHistory/{rateId} {
+        allow get: if isOwner(landlordId) && isValidId(rateId);
+        allow list: if isOwner(landlordId);
+        allow create: if isOwner(landlordId) && isValidId(rateId) && isValidRateHistory(incoming(), landlordId);
+        allow update: if isOwner(landlordId) && isValidId(rateId) && isValidRateHistory(incoming(), landlordId) &&
+                         incoming().landlordId == existing().landlordId &&
+                         incoming().propertyId == existing().propertyId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['effectiveTo']);
+        allow delete: if isClearingData(landlordId);
+      }
+
+      match /meterReadings/{readingId} {
+        allow get: if isOwner(landlordId) && isValidId(readingId);
+        allow list: if isOwner(landlordId);
+        allow create: if isOwner(landlordId) && isValidId(readingId) && isValidMeterReading(incoming(), landlordId);
+        allow update: if isOwner(landlordId) && isValidId(readingId) && isValidMeterReading(incoming(), landlordId) &&
+                         incoming().landlordId == existing().landlordId &&
+                         incoming().createdAt == existing().createdAt && (
+                           incoming().diff(existing()).affectedKeys().hasOnly(['billId', 'photoDocumentId']) ||
+                           ((!('billId' in existing()) || existing().billId == null) &&
+                            (!('billId' in incoming()) || incoming().billId == null) &&
+                            incoming().propertyId == existing().propertyId &&
+                            incoming().unitId == existing().unitId &&
+                            incoming().tenancyId == existing().tenancyId &&
+                            incoming().diff(existing()).affectedKeys().hasOnly([
+                              'previousReading', 'currentReading', 'unitsConsumed',
+                              'ratePaise', 'electricityAmountPaise', 'readingDate',
+                              'billingPeriodStart', 'billingPeriodEnd',
+                              'photoDocumentId', 'correctionStatus'
+                            ]))
+                         );
+        allow delete: if (isOwner(landlordId) && isValidId(readingId) && (!('billId' in existing()) || existing().billId == null)) || isClearingData(landlordId);
+      }
+
+      match /bills/{billId} {
+        allow get: if isOwner(landlordId) && isValidId(billId);
+        allow list: if isOwner(landlordId);
+        allow create: if isOwner(landlordId) && isValidId(billId) && isValidBill(incoming(), landlordId);
+        allow update: if isOwner(landlordId) && isValidId(billId) && isValidBill(incoming(), landlordId) &&
+                         incoming().landlordId == existing().landlordId &&
+                         incoming().billNumber == existing().billNumber &&
+                         incoming().createdAt == existing().createdAt && (
+                           // Action 1: Unpaid bill correction before any payment exists
+                           (existing().totalPaidPaise == 0 &&
+                            incoming().correctionVersion > existing().correctionVersion &&
+                            incoming().diff(existing()).affectedKeys().hasOnly([
+                              'rentAmountPaise', 'electricityAmountPaise', 'previousOutstandingPaise',
+                              'totalCurrentChargesPaise', 'totalPayablePaise', 'remainingAmountPaise',
+                              'calculationSnapshot', 'correctionVersion', 'updatedAt'
+                            ])) ||
+                           // Action 2: Payment allocation update (immutable charge snapshot)
+                           (incoming().rentAmountPaise == existing().rentAmountPaise &&
+                            incoming().electricityAmountPaise == existing().electricityAmountPaise &&
+                            incoming().totalPayablePaise == existing().totalPayablePaise &&
+                            incoming().diff(existing()).affectedKeys().hasOnly([
+                              'totalPaidPaise', 'remainingAmountPaise', 'status', 'updatedAt'
+                            ]))
+                         );
+        allow delete: if (isOwner(landlordId) && isValidId(billId) && existing().totalPaidPaise == 0) || isClearingData(landlordId);
+      }
+
+      match /billLineItems/{lineItemId} {
+        allow get: if isOwner(landlordId) && isValidId(lineItemId);
+        allow list: if isOwner(landlordId);
+        allow create: if isOwner(landlordId) && isValidId(lineItemId) && isValidBillLineItem(incoming(), landlordId);
+        allow update: if false;
+        allow delete: if isOwner(landlordId) && isValidId(lineItemId);
+      }
+
+      match /payments/{paymentId} {
+        allow get: if isOwner(landlordId) && isValidId(paymentId);
+        allow list: if isOwner(landlordId);
+        allow create: if isOwner(landlordId) && isValidId(paymentId) && isValidPayment(incoming(), landlordId);
+        allow update: if isOwner(landlordId) && isValidId(paymentId) && isValidPayment(incoming(), landlordId) &&
+                         incoming().landlordId == existing().landlordId &&
+                         incoming().amountPaise == existing().amountPaise &&
+                         incoming().paymentDate == existing().paymentDate &&
+                         incoming().idempotencyKey == existing().idempotencyKey &&
+                         incoming().createdAt == existing().createdAt &&
+                         existing().paymentStatus != 'REVERSED' &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'proofDocumentId', 'receiptId', 'syncStatus', 'paymentStatus', 'notes', 'updatedAt'
+                         ]);
+        allow delete: if isClearingData(landlordId);
+      }
+
+      match /paymentAllocations/{allocationId} {
+        allow get: if isOwner(landlordId) && isValidId(allocationId);
+        allow list: if isOwner(landlordId);
+        allow create: if isOwner(landlordId) && isValidId(allocationId) && isValidPaymentAllocation(incoming(), landlordId);
+        allow update: if false;
+        allow delete: if isClearingData(landlordId);
+      }
+
+      match /deposits/{depositId} {
+        allow get: if isOwner(landlordId) && isValidId(depositId);
+        allow list: if isOwner(landlordId);
+        allow create: if isOwner(landlordId) && isValidId(depositId) && isValidDeposit(incoming(), landlordId);
+        allow update: if isOwner(landlordId) && isValidId(depositId) && isValidDeposit(incoming(), landlordId) &&
+                         incoming().landlordId == existing().landlordId &&
+                         incoming().tenancyId == existing().tenancyId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'unitId', 'depositAmountPaise', 'receivedDate', 'refundAmountPaise', 'refundDate', 'status', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(landlordId) && isValidId(depositId);
+      }
+
+      match /documents/{documentId} {
+        allow get: if isOwner(landlordId) && isValidId(documentId);
+        allow list: if isOwner(landlordId);
+        allow create: if isOwner(landlordId) && isValidId(documentId) && isValidDocument(incoming(), landlordId);
+        allow update: if isOwner(landlordId) && isValidId(documentId) && isValidDocument(incoming(), landlordId) &&
+                         incoming().landlordId == existing().landlordId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['uploadStatus', 'storagePath']);
+        allow delete: if isOwner(landlordId) && isValidId(documentId);
+      }
+
+      match /receipts/{receiptId} {
+        allow get: if isOwner(landlordId) && isValidId(receiptId);
+        allow list: if isOwner(landlordId);
+        allow create: if isOwner(landlordId) && isValidId(receiptId) && isValidReceipt(incoming(), landlordId);
+        allow update: if isOwner(landlordId) && isValidId(receiptId) && isValidReceipt(incoming(), landlordId) &&
+                         incoming().landlordId == existing().landlordId &&
+                         incoming().receiptNumber == existing().receiptNumber &&
+                         incoming().amountPaise == existing().amountPaise &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['pdfStoragePath', 'status', 'updatedAt']);
+        allow delete: if isClearingData(landlordId);
+      }
+
+      match /notifications/{notificationId} {
+        allow get: if isOwner(landlordId) && isValidId(notificationId);
+        allow list: if isOwner(landlordId);
+        allow create: if isOwner(landlordId) && isValidId(notificationId) && isValidNotification(incoming(), landlordId);
+        allow update: if isOwner(landlordId) && isValidId(notificationId) && isValidNotification(incoming(), landlordId) &&
+                         incoming().landlordId == existing().landlordId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+        allow delete: if isOwner(landlordId) && isValidId(notificationId);
+      }
+
+      match /auditLogs/{auditId} {
+        allow get: if isOwner(landlordId) && isValidId(auditId);
+        allow list: if isOwner(landlordId);
+        allow create: if isOwner(landlordId) && isValidId(auditId) && isValidAuditLog(incoming(), landlordId);
+        allow update: if false;
+        allow delete: if isClearingData(landlordId);
+      }
+
+      match /tenancyReminders/{reminderId} {
+        allow get: if isOwner(landlordId) && isValidId(reminderId);
+        allow list: if isOwner(landlordId);
+        allow create: if isOwner(landlordId) && isValidId(reminderId) && isValidTenancyReminder(incoming(), landlordId);
+        allow update: if isOwner(landlordId) && isValidId(reminderId) && isValidTenancyReminder(incoming(), landlordId) &&
+                         incoming().landlordId == existing().landlordId &&
+                         incoming().tenancyId == existing().tenancyId &&
+                         incoming().cycleKey == existing().cycleKey &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'propertyId', 'unitId', 'tenantId', 'billingPeriodStart', 'billingPeriodEnd',
+                           'dueDate', 'stage', 'readingCompleted', 'billCompleted', 'readingId', 'billId',
+                           'lastNotifiedSlotKey', 'lastNotifiedDate', 'dailySentCount',
+                           'lastNotifiedDeviceId', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(landlordId) && isValidId(reminderId);
+      }
+    }
+  }
+}

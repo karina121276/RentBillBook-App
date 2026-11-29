@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp"
+    android:height="28dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Receipt / bill outline-fill -->
+    <path
+        android:fillColor="#FF7E22CE"
+        android:pathData="M6.5,3h10C17.33,3 18,3.67 18,4.5V12c-0.76,-0.33 -1.6,-0.5 -2.5,-0.5c-3.31,0 -6,2.69 -6,6c0,0.89 0.2,1.74 0.55,2.5l-1.55,-0.9l-1.5,1l-1.5,-1L4,20V4.5C4,3.67 4.67,3 5.5,3H6.5z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M7,7.5h8v1.5H7zM7,10.5h8v1.5H7zM7,13.5h4.2v1.5H7z" />
+    <!-- Circle plus badge -->
+    <path
+        android:fillColor="#FF7E22CE"
+        android:pathData="M16.8,13a4.5,4.5 0,1 0,0 9a4.5,4.5 0,0 0,0 -9z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M17.5,15h-1.4v1.8h-1.8v1.4h1.8V20h1.4v-1.8h1.8v-1.4h-1.8V15z" />
+</vector>

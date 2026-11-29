@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="360dp"
+    android:height="48dp"
+    android:viewportWidth="360"
+    android:viewportHeight="48">
+    <!-- Soft sky fade -->
+    <path
+        android:fillColor="#33DCEBFF"
+        android:pathData="M0,18 Q180,2 360,18 L360,48 L0,48 Z" />
+
+    <!-- Faded center cityscape silhouettes -->
+    <path
+        android:fillColor="#FFD6E7FA"
+        android:pathData="M108,14 h24 v26 h-24 z M136,8 h20 v32 h-20 z M162,12 h26 v28 h-26 z M192,4 h22 v36 h-22 z M218,16 h22 v24 h-22 z M244,10 h18 v30 h-18 z" />
+    <!-- Subtle building window accents -->
+    <path
+        android:fillColor="#FFEBF4FE"
+        android:pathData="M113,19 h5 v4 h-5 z M122,19 h5 v4 h-5 z M113,26 h5 v4 h-5 z M122,26 h5 v4 h-5 z M141,13 h4 v4 h-4 z M148,13 h4 v4 h-4 z M141,20 h4 v4 h-4 z M148,20 h4 v4 h-4 z M168,17 h5 v4 h-5 z M177,17 h5 v4 h-5 z M168,24 h5 v4 h-5 z M177,24 h5 v4 h-5 z M197,10 h5 v4 h-5 z M205,10 h5 v4 h-5 z M197,17 h5 v4 h-5 z M205,17 h5 v4 h-5 z M223,21 h5 v4 h-5 z M231,21 h5 v4 h-5 z M249,15 h4 v4 h-4 z M249,22 h4 v4 h-4 z" />
+
+    <!-- Curved blue landscape wave -->
+    <path
+        android:fillColor="#FF5CA0F2"
+        android:pathData="M0,26 Q72,38 158,36 Q268,34 360,24 L360,48 L0,48 Z" />
+    <path
+        android:fillColor="#FF2574DB"
+        android:pathData="M0,33 Q95,43 200,38 Q295,33 360,30 L360,48 L0,48 Z" />
+
+    <!-- Left tree -->
+    <path
+        android:fillColor="#FF4F6F42"
+        android:pathData="M24,33 h3 v13 h-3 z" />
+    <path
+        android:fillColor="#FF6CC24A"
+        android:pathData="M25.5,10 C19,10 14.5,16 14.5,24 C14.5,31.5 19.5,36 25.5,36 C31.5,36 36.5,31.5 36.5,24 C36.5,16 32,10 25.5,10 Z" />
+    <path
+        android:fillColor="#FF4DA832"
+        android:pathData="M25.5,10 C25.5,10 36.5,16 36.5,24 C36.5,31.5 31.5,36 25.5,36 Z" />
+
+    <!-- Right tree -->
+    <path
+        android:fillColor="#FF4F6F42"
+        android:pathData="M331,33 h3 v13 h-3 z" />
+    <path
+        android:fillColor="#FF6CC24A"
+        android:pathData="M332.5,11 C326.5,11 322,16.8 322,24.2 C322,31.5 326.5,35.8 332.5,35.8 C338.5,35.8 343,31.5 343,24.2 C343,16.8 338.5,11 332.5,11 Z" />
+    <path
+        android:fillColor="#FF4DA832"
+        android:pathData="M332.5,11 C332.5,11 343,16.8 343,24.2 C343,31.5 338.5,35.8 332.5,35.8 Z" />
+</vector>

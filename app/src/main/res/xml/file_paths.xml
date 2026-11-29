@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="shared_exports" path="exports/" />
+    <cache-path name="camera_captures" path="camera/" />
+    <files-path name="app_documents" path="documents/" />
+    <files-path name="app_attachments" path="attachments/" />
+    <files-path name="app_photos" path="photos/" />
+    <files-path name="app_backups" path="backups/" />
+</paths>

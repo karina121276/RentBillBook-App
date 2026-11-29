@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp"
+    android:height="28dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Indian Rupee symbol + payment arrow -->
+    <path
+        android:fillColor="#FFD32F2F"
+        android:pathData="M6,5h9.5v1.6H12.2c0.48,0.52 0.82,1.17 0.94,1.9H15.5V10h-2.38c-0.31,1.79 -1.8,3.15 -3.72,3.34l3.56,3.72c0.3,0.31 0.28,0.81 -0.04,1.11c-0.31,0.29 -0.8,0.28 -1.09,-0.04L7.1,13.22C6.89,13 6.82,12.68 6.93,12.39c0.11,-0.29 0.39,-0.49 0.7,-0.49h1.52c1.21,0 2.18,-0.74 2.43,-1.9H6V8.5h5.52c-0.27,-1.05 -1.19,-1.9 -2.37,-1.9H6V5z" />
+    <!-- Outgoing right-down payment arrow -->
+    <path
+        android:fillColor="#FFD32F2F"
+        android:pathData="M14.6,12.7l3.7,3.7H15.8c-0.44,0 -0.8,0.36 -0.8,0.8s0.36,0.8 0.8,0.8h4.4c0.44,0 0.8,-0.36 0.8,-0.8v-4.4c0,-0.44 -0.36,-0.8 -0.8,-0.8s-0.8,0.36 -0.8,0.8v2.5l-3.7,-3.7c-0.31,-0.31 -0.82,-0.31 -1.13,0C14.28,11.88 14.28,12.39 14.6,12.7z" />
+</vector>

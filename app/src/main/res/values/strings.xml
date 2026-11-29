@@ -1,0 +1,456 @@
+<resources>
+    <string name="app_name">RentBillBook</string>
+    <string name="app_subtitle">Rental Property Management</string>
+
+    <!-- Navigation Tabs -->
+    <string name="nav_home">Home</string>
+    <string name="nav_properties">Properties</string>
+    <string name="nav_tenants">Tenants</string>
+    <string name="nav_bills">Bills</string>
+    <string name="nav_payments">Payments</string>
+    <string name="nav_reports">Reports</string>
+
+    <!-- Auth & PIN -->
+    <string name="auth_sign_in_title">Sign in to continue</string>
+    <string name="auth_sign_in_subtitle">Use your Google account to securely access your RentBillBook data across all your devices.</string>
+    <string name="auth_continue_google">Continue with Google</string>
+    <string name="auth_safe_secure">Your data is safe and secure</string>
+    <string name="pin_create_title">Create App PIN</string>
+    <string name="pin_create_heading">Create a 4-digit PIN</string>
+    <string name="pin_confirm_heading">Confirm your 4-digit PIN</string>
+    <string name="pin_create_subtitle">This PIN will be used to quickly and securely access your app on this device.</string>
+    <string name="pin_create_action">Create PIN</string>
+    <string name="pin_verify_title">Enter App PIN</string>
+    <string name="pin_verify_heading">Enter your 4-digit PIN</string>
+    <string name="pin_verify_heading_dynamic">Enter your %1$d-digit PIN</string>
+    <string name="pin_verify_subtitle">Use your PIN to access RentBillBook</string>
+    <string name="pin_forgot">Forgot PIN?</string>
+    <string name="pin_unlock">Unlock</string>
+    <string name="pin_mismatch_error">PINs do not match. Please try again.</string>
+    <string name="pin_wrong_error">Incorrect PIN. %1$d attempts remaining.</string>
+    <string name="pin_locked_error">Too many attempts. Wait %1$d seconds or recover with Google.</string>
+    <string name="pin_recover_google">Recover with Google</string>
+
+    <!-- Dashboard -->
+    <string name="greeting_morning">Good Morning!</string>
+    <string name="greeting_afternoon">Good Afternoon!</string>
+    <string name="greeting_evening">Good Evening!</string>
+    <string name="dashboard_tagline">Manage your properties, tenants, bills and payments easily.</string>
+    <string name="stat_properties">Properties</string>
+    <string name="stat_total_units">Total Units</string>
+    <string name="stat_occupied">Occupied</string>
+    <string name="stat_vacant">Vacant</string>
+    <string name="stat_tenants">Tenants</string>
+    <string name="stat_collected">Collected</string>
+    <string name="stat_this_month">This Month</string>
+    <string name="stat_outstanding">Outstanding</string>
+    <string name="stat_total_due">Pending</string>
+    <string name="dashboard_total_collection_month">Total Collection (%1$s)</string>
+    <string name="dashboard_of_total_pct">of %1$s (%2$d%%)</string>
+    <string name="dashboard_all_properties">All Properties</string>
+    <string name="dashboard_all_properties_subtitle">%1$d properties across locations</string>
+    <string name="quick_actions">Quick Actions</string>
+    <string name="action_add_property_tile">Add Property</string>
+    <string name="action_add_unit_tile">Add Unit</string>
+    <string name="action_add_tenant_tile">Add Tenant</string>
+    <string name="action_generate_bill_tile">Generate Bill</string>
+    <string name="action_record_reading_tile">Record Reading</string>
+    <string name="action_record_payment_tile">Record Payment</string>
+    <string name="action_record_reading">Record\nReading</string>
+    <string name="action_generate_bill">Generate\nBill</string>
+    <string name="action_record_payment">Record\nPayment</string>
+    <string name="action_add_tenant">Add\nTenant</string>
+    <string name="action_add_tenancy">Add\nTenancy</string>
+    <string name="recent_activity">Recent Activity</string>
+    <string name="activity_bill_generated">Bill Generated</string>
+    <string name="activity_payment_received">Payment Received</string>
+    <string name="activity_reading_recorded">Reading Recorded</string>
+    <string name="view_all">View All</string>
+
+    <!-- Properties & Units -->
+    <string name="title_properties">Properties</string>
+    <string name="title_add_property">Add Property</string>
+    <string name="title_edit_property">Edit Property</string>
+    <string name="action_add_property">Add Property</string>
+    <string name="action_save_property">Save Property</string>
+    <string name="title_units">Units (Rooms &amp; Shops)</string>
+    <string name="title_add_unit">Add Unit</string>
+    <string name="title_edit_unit">Edit Unit</string>
+    <string name="action_add_unit">Add Unit</string>
+    <string name="action_save_unit">Save Unit</string>
+    <string name="status_occupied">Occupied</string>
+    <string name="status_vacant">Vacant</string>
+
+    <!-- Tenants & Tenancy -->
+    <string name="title_tenants">Tenants</string>
+    <string name="title_tenant_details">Tenant Details</string>
+    <string name="title_add_tenant">Add Tenant</string>
+    <string name="title_edit_tenant">Edit Tenant</string>
+    <string name="title_tenant_documents">Tenant Documents</string>
+    <string name="title_create_tenancy">Create Tenancy</string>
+    <string name="title_edit_tenancy">Edit Tenancy</string>
+    <string name="title_move_out">Move Out Tenant</string>
+    <string name="action_save_tenant">Save Tenant</string>
+    <string name="action_save_tenancy">Save Tenancy</string>
+    <string name="action_complete_move_out">Complete Move Out</string>
+    <string name="action_assign_room">Assign Room</string>
+    <string name="action_assign_tenant">Assign Tenant</string>
+
+    <!-- Electricity -->
+    <string name="title_electricity_readings">Electricity Readings</string>
+    <string name="title_record_reading">Record Electricity Reading</string>
+    <string name="title_reading_details">Meter Reading Details</string>
+    <string name="title_electricity_rate">Electricity Rate</string>
+    <string name="action_record_reading_flat">Record Reading</string>
+    <string name="action_save_reading">Save Reading</string>
+    <string name="action_save_rate">Save Rate</string>
+
+    <!-- Bills & Payments -->
+    <string name="title_bills">Bills</string>
+    <string name="title_generate_bill">Generate Bill</string>
+    <string name="title_bill_details">Bill Details</string>
+    <string name="title_bill_preview">Bill Preview</string>
+    <string name="title_payment_history">Payment History</string>
+    <string name="title_record_payment">Record Payment</string>
+    <string name="title_payment_details">Payment Details</string>
+    <string name="title_payment_receipt">Payment Receipt</string>
+    <string name="title_payment_proof">Payment Proof &amp; Attachments</string>
+    <string name="title_security_deposit">Security Deposit</string>
+    <string name="status_paid">Paid</string>
+    <string name="status_partial">Partially Paid</string>
+    <string name="status_not_paid">Not Paid</string>
+    <string name="action_save_payment">Save Payment</string>
+    <string name="action_view_receipt">View Receipt</string>
+    <string name="action_download_pdf">Download PDF</string>
+    <string name="action_share">Share</string>
+    <string name="action_whatsapp">WhatsApp</string>
+
+    <!-- Reports & Notifications -->
+    <string name="title_reports">Reports</string>
+    <string name="title_monthly_report">Monthly Collection Report</string>
+    <string name="title_yearly_report">Yearly Collection Report</string>
+    <string name="title_tenant_unit_report">Tenant &amp; Unit Reports</string>
+    <string name="title_notifications">Notifications</string>
+
+    <!-- Settings -->
+    <string name="title_settings">Settings</string>
+    <string name="title_landlord_profile">Landlord Profile</string>
+    <string name="title_security_pin">Security &amp; PIN Settings</string>
+    <string name="title_device_management">Device Management</string>
+    <string name="title_backup_restore">Backup, Restore &amp; Data Export</string>
+    <string name="title_language">App Language</string>
+    <string name="action_logout">Logout</string>
+
+    <!-- Sync States -->
+    <string name="sync_synced">Synced</string>
+    <string name="sync_pending">Pending Sync</string>
+    <string name="sync_failed">Sync Failed</string>
+    <string name="sync_attention">Needs Attention</string>
+    <string name="sync_now">Sync Now</string>
+
+    <!-- Empty States & Common -->
+    <string name="empty_properties">No properties added yet</string>
+    <string name="empty_units">No units added yet</string>
+    <string name="empty_tenants">No tenants added yet</string>
+    <string name="empty_readings">No readings recorded yet</string>
+    <string name="empty_bills">No bills generated yet</string>
+    <string name="empty_payments">No payments recorded yet</string>
+    <string name="empty_notifications">No notifications yet</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_confirm">Confirm</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_edit">Edit</string>
+
+    <!-- Screen Titles & Status Aliases -->
+    <string name="add_tenant">Add Tenant</string>
+    <string name="tenants_title">Tenants</string>
+    <string name="tenant_details_title">Tenant Details</string>
+    <string name="tenant_documents_title">Tenant Documents</string>
+    <string name="create_tenancy_title">Create Tenancy</string>
+    <string name="move_out_title">Move Out Tenant</string>
+    <string name="status_active">Active</string>
+    <string name="status_moved_out">Moved Out</string>
+    <string name="no_tenants_title">No tenants yet</string>
+    <string name="no_tenants_subtitle">Add tenants and assign them to rooms, flats, shops, or offices.</string>
+    <string name="electricity_title">Electricity Readings</string>
+    <string name="record_reading_title">Record Reading</string>
+    <string name="reading_details_title">Reading Details</string>
+    <string name="electricity_rate_title">Electricity Rate</string>
+    <string name="bills_title">Bills</string>
+    <string name="generate_bill_title">Generate Bill</string>
+    <string name="bill_details_title">Bill Details</string>
+    <string name="bill_preview_title">Bill Preview</string>
+    <string name="no_bills_title">No bills generated yet</string>
+    <string name="no_bills_subtitle">Generate an individual bill or run bulk billing for occupied units.</string>
+    <string name="payment_history_title">Payment History</string>
+    <string name="record_payment_title">Record Payment</string>
+    <string name="payment_details_title">Payment Details</string>
+    <string name="payment_receipt_title">Payment Receipt</string>
+    <string name="payment_proof_title">Payment Proof &amp; Attachments</string>
+    <string name="security_deposit">Security Deposit</string>
+    <string name="no_payments_title">No payments recorded yet</string>
+    <string name="no_payments_subtitle">Record rent and electricity payments to automatically issue receipts.</string>
+    <string name="reports_title">Reports</string>
+    <string name="monthly_report_title">Monthly Collection Report</string>
+    <string name="yearly_report_title">Yearly Collection Report</string>
+    <string name="notifications_title">Notifications</string>
+    <string name="settings_title">Settings</string>
+    <string name="landlord_profile_title">Landlord Profile</string>
+    <string name="security_pin_title">Security &amp; PIN Settings</string>
+    <string name="device_management_title">Device Management</string>
+    <string name="backup_restore_title">Backup, Restore &amp; Export</string>
+    <string name="app_language_title">App Language</string>
+
+    <!-- Property & Tenant Details Tabs -->
+    <string name="tab_rooms">Rooms</string>
+    <string name="tab_tenants">Tenants</string>
+    <string name="tab_bills">Bills</string>
+    <string name="tab_payments">Payments</string>
+    <string name="tab_electricity">Electricity</string>
+    <string name="tab_documents">Documents</string>
+    <string name="tab_deposit">Deposit</string>
+    <string name="title_unit_details">Unit Details</string>
+    <string name="action_add_room_unit">Add Room / Unit</string>
+    <string name="action_more_actions">More</string>
+
+    <!-- Redesigned Banners & Search -->
+    <string name="banner_home_headline">Manage Your\nRental Business\nin One Place</string>
+    <string name="banner_home_item_properties">Properties</string>
+    <string name="banner_home_item_tenants">Tenants</string>
+    <string name="banner_home_item_bills">Bills &amp; Payments</string>
+    <string name="banner_properties_subtitle">Manage all your rental\nproperties in one place.</string>
+    <string name="banner_tenants_subtitle">View and manage\nall your tenants.</string>
+    <string name="banner_payments_title">Payments</string>
+    <string name="banner_payments_subtitle">View bills and record\npayments easily.</string>
+    <string name="search_properties_placeholder">Search property or location...</string>
+    <string name="search_tenants_placeholder">Search by name, mobile or room</string>
+
+    <!-- Billing Period, Deposit Status & Clear Data -->
+    <string name="label_billing_period">Billing Period *</string>
+    <string name="label_deposit_status">Security Deposit Status</string>
+    <string name="deposit_status_paid">Paid</string>
+    <string name="deposit_status_unpaid">Unpaid</string>
+    <string name="title_clear_all_data">Clear All Data</string>
+    <string name="subtitle_clear_all_data">Permanently wipe properties, tenants, readings, bills &amp; payments</string>
+    <string name="action_edit_reading">Edit Reading</string>
+    <string name="action_delete_reading">Delete Reading</string>
+    <string name="action_delete_bill">Delete Bill</string>
+
+    <!-- Redesigned Reports Screen -->
+    <string name="reports_subtitle">Financial reports and collections</string>
+    <string name="tab_report_monthly">Monthly</string>
+    <string name="tab_report_yearly">Yearly</string>
+    <string name="tab_report_tenant_wise">Tenant-wise</string>
+    <string name="tab_report_unit_wise">Unit-wise</string>
+    <string name="label_total_collection">Total Collection</string>
+    <string name="label_total_billed">Total Billed</string>
+    <string name="label_total_pending">Total Pending</string>
+    <string name="label_collected_amount">Collected Amount</string>
+    <string name="label_pending_amount">Pending Amount</string>
+    <string name="action_export_report_pdf">Export Report (PDF)</string>
+    <string name="action_share_pdf">Share PDF</string>
+    <string name="action_save_to_downloads">Save to Downloads</string>
+
+    <!-- Redesigned Workflow Forms, OCR & Attachments -->
+    <string name="subtitle_record_reading">Capture meter photo or enter reading</string>
+    <string name="subtitle_generate_bill">Create rent &amp; utility bills by move-in cycle</string>
+    <string name="subtitle_record_payment">Log collections &amp; generate receipts</string>
+    <string name="subtitle_add_tenant">Add resident contact &amp; household info</string>
+    <string name="subtitle_create_tenancy">Assign unit, rent, meter &amp; security deposit</string>
+    <string name="ocr_capture_extract">Capture &amp; Extract (OCR)</string>
+    <string name="ocr_pick_scan">Gallery + OCR</string>
+    <string name="ocr_enter_manually">Enter Manually</string>
+    <string name="label_payment_attachments">Payment Attachment (Optional)</string>
+    <string name="action_capture_photo">Take Photo</string>
+    <string name="action_choose_file_image">Choose File / Image</string>
+
+    <!-- Redesigned Tenant Details Tabs -->
+    <string name="doc_filter_identity_proof">Identity Proof</string>
+    <string name="doc_filter_rental_agreement">Rental Agreement</string>
+    <string name="doc_filter_other">Other</string>
+    <string name="action_add_document">Add Document</string>
+    <string name="action_capture_document">Capture with Camera</string>
+    <string name="action_choose_device_file">Choose File or Image</string>
+    <string name="deposit_tracked_separately">Tracked separately from monthly rent and electricity collections.</string>
+    <string name="action_settle_refund_move_out">Settle / Refund on Move Out</string>
+    <string name="action_update_deposit_tenancy">Update Deposit via Edit Tenancy</string>
+    <string name="action_open_full_deposit">Open Full Deposit Details</string>
+
+    <!-- Redesigned Settings & Subscreens -->
+    <string name="settings_subtitle">Manage your RentBillBook account</string>
+    <string name="settings_pin_lock_on">App PIN Lock On</string>
+    <string name="settings_pin_lock_off">App PIN Lock Off</string>
+    <string name="settings_active_devices_count">%1$d active device(s)</string>
+    <string name="settings_notifications_summary">%1$d unread alerts • %2$s</string>
+    <string name="settings_alerts_enabled">Alerts enabled</string>
+    <string name="settings_alerts_paused">Alerts paused</string>
+    <string name="settings_backup_subtitle">Complete ZIP backup, restore, PDF &amp; Excel export</string>
+    <string name="settings_reports_title">Reports &amp; Analytics</string>
+    <string name="settings_reports_subtitle">Monthly, yearly, tenant &amp; unit financial reports</string>
+    <string name="title_about_rentbillbook">About RentBillBook</string>
+    <string name="about_card_subtitle">Version %1$s • Free, Ad-Free Landlord Ledger</string>
+    <string name="about_description">RentBillBook is a free, ad-free native Android rental property management app built for landlords to manage buildings, rooms, tenants, electricity meters, monthly bills, payments, receipts, security deposits, and financial reports offline and online.</string>
+    <string name="about_version_badge">Version %1$s</string>
+    <string name="danger_zone_title">Danger Zone</string>
+    <string name="danger_zone_subtitle">Permanently wipe properties, tenants, readings, bills &amp; payments.</string>
+
+    <!-- Landlord Profile -->
+    <string name="profile_label_name">Name</string>
+    <string name="profile_label_email">Email</string>
+    <string name="profile_label_phone">Phone</string>
+    <string name="profile_label_status">Account Status</string>
+    <string name="profile_not_added">Not added</string>
+    <string name="profile_edit_action">Edit Profile</string>
+    <string name="profile_save_changes">Save Changes</string>
+    <string name="profile_change_photo">Change Profile Photo</string>
+    <string name="profile_remove_photo">Remove Photo</string>
+    <string name="profile_email_readonly_hint">Verified Google account email (read-only)</string>
+
+    <!-- Security & PIN Settings -->
+    <string name="security_app_lock_title">App Lock (Device PIN)</string>
+    <string name="security_app_lock_subtitle">Require local PIN when opening RentBillBook</string>
+    <string name="security_change_pin">Change App PIN</string>
+    <string name="security_change_pin_subtitle">Update your 4-digit or 6-digit device PIN</string>
+    <string name="security_biometric_title">Biometric Unlock</string>
+    <string name="security_biometric_subtitle">Allow fingerprint / face unlock when supported</string>
+    <string name="security_biometric_not_enrolled">No fingerprint or face enrolled in Android Settings</string>
+    <string name="security_biometric_not_supported">Not supported on this device</string>
+    <string name="security_biometric_unavailable">Biometric hardware temporarily unavailable</string>
+    <string name="security_auto_lock_title">Auto-Lock Timeout</string>
+    <string name="auto_lock_immediate">Immediate</string>
+    <string name="auto_lock_1_min">1 min</string>
+    <string name="auto_lock_5_min">5 min</string>
+    <string name="auto_lock_10_min">10 min</string>
+    <string name="auto_lock_30_min">30 min</string>
+    <string name="security_keystore_notice">Your PIN is securely hashed with PBKDF2-HMAC-SHA256 and wrapped using Android Keystore on this device only.</string>
+    <string name="security_disable_pin_dialog_title">Disable App Lock?</string>
+    <string name="security_disable_pin_dialog_message">Enter your current device PIN to disable App Lock protection.</string>
+    <string name="pin_verify_current_heading">Verify Current PIN</string>
+    <string name="pin_verify_current_subtitle">Enter your existing device PIN before setting a new PIN.</string>
+    <string name="pin_enter_new_heading">Enter New %1$d-digit PIN</string>
+    <string name="pin_verify_continue">Verify &amp; Continue</string>
+    <string name="action_continue">Continue</string>
+    <string name="pin_recovery_notice">Re-authenticate with your Google account to reset your device PIN securely.</string>
+    <string name="biometric_prompt_unlock_title">Unlock RentBillBook</string>
+    <string name="biometric_prompt_unlock_subtitle">Verify your identity using fingerprint or face</string>
+    <string name="biometric_prompt_enable_title">Enable Biometric Unlock</string>
+    <string name="biometric_prompt_enable_subtitle">Confirm your fingerprint or face to enable biometric unlock</string>
+    <string name="biometric_use_pin">Use PIN</string>
+    <string name="biometric_unlock_action">Unlock with Biometrics</string>
+
+    <!-- Device Management -->
+    <string name="devices_info_banner">Manage Android devices signed in to your RentBillBook account. Removing a device revokes its future cloud synchronization access.</string>
+    <string name="devices_this_device">This Device</string>
+    <string name="devices_last_sync">Last Sync: %1$s</string>
+    <string name="devices_status_label">Status: %1$s</string>
+    <string name="devices_remove_action">Remove</string>
+    <string name="devices_remove_dialog_title">Remove %1$s?</string>
+    <string name="devices_remove_dialog_message">Removing this device immediately revokes its future cloud synchronization access. Existing data in your account remains intact.</string>
+    <string name="devices_empty">No registered devices found yet.</string>
+
+    <!-- App Language -->
+    <string name="lang_english_title">English</string>
+    <string name="lang_english_preview">Manage properties, bills &amp; payments easily.</string>
+    <string name="lang_hindi_title">हिन्दी (Hindi)</string>
+    <string name="lang_hindi_preview">संपत्ति, बिल और भुगतान आसानी से प्रबंधित करें।</string>
+    <string name="lang_marathi_title">मराठी (Marathi)</string>
+    <string name="lang_marathi_preview">मालमत्ता, बिले आणि पेमेंट्स सहज व्यवस्थापित करा.</string>
+    <string name="lang_apply_action">Apply Language</string>
+
+    <!-- Notifications -->
+    <string name="notifications_mark_all_read">Mark All Read</string>
+    <string name="notifications_group_today">Today</string>
+    <string name="notifications_group_yesterday">Yesterday</string>
+    <string name="notifications_group_earlier">Earlier</string>
+
+    <!-- Backup, Restore & Export -->
+    <string name="backup_card_title">Complete ZIP Backup</string>
+    <string name="backup_card_subtitle">Create a single downloadable .zip archive containing all records, photos, ID proofs, agreements &amp; payment receipts.</string>
+    <string name="backup_last_backup">Last Backup: %1$s</string>
+    <string name="backup_never">Never</string>
+    <string name="backup_create_action">Create Complete ZIP Backup</string>
+    <string name="backup_save_zip_action">Download ZIP</string>
+    <string name="backup_share_zip_action">Share ZIP</string>
+    <string name="restore_card_title">Restore Data</string>
+    <string name="restore_card_subtitle">Restore a complete RentBillBook .zip backup (or legacy .json backup) with integrity checks.</string>
+    <string name="restore_select_placeholder">Select backup file (.zip or .json)</string>
+    <string name="restore_choose_file">Choose File</string>
+    <string name="restore_data_action">Restore Data</string>
+    <string name="restore_confirm_title">Confirm Backup Restore</string>
+    <string name="restore_confirm_message">Choose how to restore %1$d core records from this validated RentBillBook backup:</string>
+    <string name="export_card_title">Export Data</string>
+    <string name="export_card_subtitle">Export your rental data for reports, accounting, or offline archiving.</string>
+    <string name="export_pdf_title">Export as\nPDF</string>
+    <string name="export_pdf_sub">(Reports)</string>
+    <string name="export_excel_title">Export as\nExcel</string>
+    <string name="export_excel_sub">(.xlsx)</string>
+    <string name="export_json_title">Export as\nJSON</string>
+    <string name="export_json_sub">(App Data)</string>
+    <string name="export_selected_action">Export Selected Data</string>
+
+    <!-- Splash, Auth & Property Details Redesign -->
+    <string name="splash_loading">Loading…</string>
+    <string name="splash_bills_payments">Bills &amp;\nPayments</string>
+    <string name="footer_developed_by">Developed by</string>
+    <string name="footer_developer_name">The Corporate Developer</string>
+    <string name="app_version_tag">v%1$s</string>
+    <string name="auth_error_network">No internet connection. Please check your network and try again.</string>
+    <string name="auth_sign_in_cancelled">Google Sign-in was cancelled. Tap Continue with Google to try again.</string>
+    <string name="auth_signing_in">Signing in…</string>
+    <string name="property_total_units">Total Units</string>
+    <string name="property_search_rooms_hint">Search room, flat, shop or tenant…</string>
+    <string name="property_search_tenants_hint">Search tenant by name, mobile or room…</string>
+
+    <!-- Shared Payment Screenshot OCR -->
+    <string name="share_payment_screenshot_label">Record Payment (OCR)</string>
+    <string name="ocr_extracting_payment">Reading payment details from screenshot…</string>
+    <string name="ocr_review_banner_title">Extracted from Shared Screenshot</string>
+    <string name="ocr_review_disclaimer">Values are prefilled for your review and are never saved automatically.</string>
+    <string name="ocr_select_tenant_prompt">Select tenant to filter bills</string>
+    <string name="ocr_select_bill_prompt">Select bill for this payment</string>
+    <string name="ocr_duplicate_warning_title">Possible Duplicate Payment</string>
+    <string name="ocr_duplicate_confirm_action">Save Anyway</string>
+
+    <!-- Tenant Communication & Clipboard -->
+    <string name="action_call">Call</string>
+    <string name="action_sms">SMS</string>
+    <string name="msg_mobile_number_copied">Mobile number copied</string>
+    <string name="msg_invalid_mobile_number">Valid mobile number is not available for this tenant.</string>
+    <string name="msg_whatsapp_unavailable_title">WhatsApp Unavailable</string>
+    <string name="msg_whatsapp_unavailable_body">WhatsApp is not installed on this device. You can contact %1$s using SMS or Phone Call instead.</string>
+    <string name="msg_no_dialer_app">No phone dialer app is available on this device.</string>
+    <string name="msg_no_sms_app">No messaging app is available on this device.</string>
+    <string name="payment_history_subtitle">Record and track all tenant payments</string>
+
+    <!-- Home-Screen Quick Actions Widget -->
+    <string name="widget_quick_actions_label">RentBillBook Quick Actions</string>
+    <string name="widget_quick_actions_description">Fast shortcuts to add properties, units, tenants, generate bills, record readings, and log payments.</string>
+    <string name="widget_subtitle">Rental &amp; Utility Management</string>
+    <string name="widget_open_app">Open App</string>
+    <string name="widget_settings_cd">Open RentBillBook Settings</string>
+    <string name="widget_open_app_cd">Open RentBillBook Home Dashboard</string>
+    <string name="widget_logo_cd">RentBillBook logo</string>
+
+    <!-- Theme & Appearance Settings -->
+    <string name="theme_appearance_title">Theme &amp; Appearance</string>
+    <string name="theme_appearance_subtitle">Customize app appearance and colours.</string>
+    <string name="theme_mode_section">Appearance Mode</string>
+    <string name="theme_mode_light">Light Mode</string>
+    <string name="theme_mode_light_desc">Clean light blue &amp; white RentBillBook design</string>
+    <string name="theme_mode_dark">Dark Mode</string>
+    <string name="theme_mode_dark_desc">Premium deep navy &amp; charcoal dark interface</string>
+    <string name="theme_mode_system">System Default</string>
+    <string name="theme_mode_system_desc">Automatically match your Android device setting</string>
+    <string name="theme_palettes_section">Curated Colour Palettes</string>
+    <string name="theme_custom_colors_section">Custom Primary &amp; Secondary Colours</string>
+    <string name="theme_primary_color">Primary Colour</string>
+    <string name="theme_secondary_color">Secondary Colour</string>
+    <string name="theme_hex_label">HEX Colour Code (e.g. #142F6E)</string>
+    <string name="theme_hex_error">Enter a valid 6-digit hex code like #142F6E</string>
+    <string name="theme_preview_section">Live Theme Preview</string>
+    <string name="theme_apply_button">Apply Theme</string>
+    <string name="theme_reset_button">Reset to Default</string>
+    <string name="theme_applied_msg">Theme &amp; appearance updated.</string>
+    <string name="theme_reset_msg">Theme reset to RentBillBook Blue default.</string>
+</resources>

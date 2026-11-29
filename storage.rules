@@ -1,0 +1,43 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Deny all unauthenticated or unmatched access
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isLandlord(landlordId) {
+      return request.auth != null && request.auth.uid == landlordId;
+    }
+
+    function isAllowedFile() {
+      return request.resource.size > 0 &&
+             request.resource.size <= 10 * 1024 * 1024 &&
+             (request.resource.contentType.matches('image/.*') ||
+              request.resource.contentType == 'application/pdf' ||
+              request.resource.contentType == 'application/json' ||
+              request.resource.contentType == 'application/zip' ||
+              request.resource.contentType == 'application/x-zip-compressed' ||
+              request.resource.contentType == 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    }
+
+    match /landlords/{landlordId}/{category}/{fileName} {
+      allow read: if isLandlord(landlordId) &&
+                     category in [
+                       'properties', 'tenant-documents', 'agreements',
+                       'meter-readings', 'payment-proofs', 'bills',
+                       'receipts', 'backups'
+                     ];
+      allow write: if isLandlord(landlordId) &&
+                      category in [
+                        'properties', 'tenant-documents', 'agreements',
+                        'meter-readings', 'payment-proofs', 'bills',
+                        'receipts', 'backups'
+                      ] &&
+                      isAllowedFile();
+      allow delete: if isLandlord(landlordId) &&
+                       category in ['properties', 'tenant-documents', 'agreements', 'backups'];
+    }
+  }
+}

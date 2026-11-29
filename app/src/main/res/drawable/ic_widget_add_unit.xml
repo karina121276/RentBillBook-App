@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp"
+    android:height="28dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Double door / unit silhouette matching Reference 2 -->
+    <path
+        android:fillColor="#FF0052CC"
+        android:pathData="M5.5,3h13C19.33,3 20,3.67 20,4.5V19h1.2c0.44,0 0.8,0.36 0.8,0.8s-0.36,0.8 -0.8,0.8H2.8c-0.44,0 -0.8,-0.36 -0.8,-0.8s0.36,-0.8 0.8,-0.8H4V4.5C4,3.67 4.67,3 5.5,3z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M11.35,4.2h1.3v14.8h-1.3z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M9.6,12m-0.85,0a0.85,0.85 0,1 1,1.7 0a0.85,0.85 0,1 1,-1.7 0" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M14.4,12m-0.85,0a0.85,0.85 0,1 1,1.7 0a0.85,0.85 0,1 1,-1.7 0" />
+</vector>

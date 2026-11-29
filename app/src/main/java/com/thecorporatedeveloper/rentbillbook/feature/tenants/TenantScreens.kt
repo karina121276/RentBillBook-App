@@ -1,0 +1,3394 @@
+package com.thecorporatedeveloper.rentbillbook.feature.tenants
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Apartment
+import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.CurrencyRupee
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.MeetingRoom
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Savings
+import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.thecorporatedeveloper.rentbillbook.R
+import com.thecorporatedeveloper.rentbillbook.core.common.AttachmentStorageManager
+import com.thecorporatedeveloper.rentbillbook.core.common.DateUtils
+import com.thecorporatedeveloper.rentbillbook.core.common.MoneyFormatter
+import com.thecorporatedeveloper.rentbillbook.core.common.TenantCommunicationHelper
+import com.thecorporatedeveloper.rentbillbook.core.common.WhatsAppLaunchResult
+import com.thecorporatedeveloper.rentbillbook.core.common.rememberCameraCaptureController
+import com.thecorporatedeveloper.rentbillbook.core.database.DocumentEntity
+import com.thecorporatedeveloper.rentbillbook.core.database.TenancyEntity
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbAmountField
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbBottomFormCtaBar
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbBrandedTopBar
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbCard
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbDatePickerField
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbEmptyState
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbFilterChipsRow
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbFormField
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbFormHeaderBanner
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbHeroBannerCard
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbIntegerField
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbKeyValueRow
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbMenuRow
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbOutlinedButton
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbPrimaryButton
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbSearchBar
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbTabItem
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbTopBar
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbWhatsAppTabBar
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.StatusPill
+import com.thecorporatedeveloper.rentbillbook.domain.model.TenantType
+import com.thecorporatedeveloper.rentbillbook.domain.usecase.BillingEngine
+import com.thecorporatedeveloper.rentbillbook.feature.main.RentBillBookUiState
+import com.thecorporatedeveloper.rentbillbook.feature.main.RentBillBookViewModel
+import com.thecorporatedeveloper.rentbillbook.ui.theme.DividerLight
+import kotlinx.coroutines.launch
+import com.thecorporatedeveloper.rentbillbook.ui.theme.BorderSubtle
+import com.thecorporatedeveloper.rentbillbook.ui.theme.BrandBlue
+import com.thecorporatedeveloper.rentbillbook.ui.theme.IceBlueSurface
+import com.thecorporatedeveloper.rentbillbook.ui.theme.LightBlueCard
+import com.thecorporatedeveloper.rentbillbook.ui.theme.NavyPrimary
+import com.thecorporatedeveloper.rentbillbook.ui.theme.ScreenBackground
+import com.thecorporatedeveloper.rentbillbook.ui.theme.SoftBeige
+import com.thecorporatedeveloper.rentbillbook.ui.theme.SoftGreenSurface
+import com.thecorporatedeveloper.rentbillbook.ui.theme.SoftOrangeSurface
+import com.thecorporatedeveloper.rentbillbook.ui.theme.SoftPurpleSurface
+import com.thecorporatedeveloper.rentbillbook.ui.theme.SoftRedSurface
+import com.thecorporatedeveloper.rentbillbook.ui.theme.StatusGreen
+import com.thecorporatedeveloper.rentbillbook.ui.theme.StatusOrange
+import com.thecorporatedeveloper.rentbillbook.ui.theme.StatusPurple
+import com.thecorporatedeveloper.rentbillbook.ui.theme.StatusRed
+import com.thecorporatedeveloper.rentbillbook.ui.theme.SurfaceElevated
+import com.thecorporatedeveloper.rentbillbook.ui.theme.SurfaceWhite
+import com.thecorporatedeveloper.rentbillbook.ui.theme.TextMuted
+import com.thecorporatedeveloper.rentbillbook.ui.theme.TextPrimary
+import com.thecorporatedeveloper.rentbillbook.ui.theme.TextSecondary
+
+/**
+ * Screen 11: Tenant List
+ */
+@Composable
+fun TenantListScreen(
+    propertyIdFilter: String?,
+    state: RentBillBookUiState,
+    onBack: (() -> Unit)? = null,
+    onAddTenant: () -> Unit,
+    onOpenTenantDetails: (String) -> Unit,
+    onOpenSettings: (() -> Unit)? = null
+) {
+    var query by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf("ALL") }
+
+    val unitsById = remember(state.units) { state.units.associateBy { it.unitId } }
+    val propsById = remember(state.properties) { state.properties.associateBy { it.propertyId } }
+    val activeTenancyByTenant = remember(state.tenancies) {
+        state.tenancies.filter { it.tenancyStatus == "ACTIVE" }.associateBy { it.tenantId }
+    }
+    val allTenanciesByTenant = remember(state.tenancies) { state.tenancies.groupBy { it.tenantId } }
+
+    val propertyFilteredTenants = remember(state.tenants, state.tenancies, propertyIdFilter) {
+        if (propertyIdFilter.isNullOrBlank()) state.tenants
+        else {
+            val tenantIds = state.tenancies.filter { it.propertyId == propertyIdFilter }.map { it.tenantId }.toSet()
+            state.tenants.filter { it.tenantId in tenantIds }
+        }
+    }
+
+    val filtered = remember(
+        propertyFilteredTenants,
+        query,
+        filter,
+        activeTenancyByTenant,
+        allTenanciesByTenant,
+        unitsById
+    ) {
+        val trimmedQuery = query.trim()
+        val queryDigits = trimmedQuery.filter { it.isDigit() }
+        propertyFilteredTenants.filter { t ->
+            val tenantTenancies = allTenanciesByTenant[t.tenantId].orEmpty()
+            val matchesAssignedUnit = tenantTenancies.any { tcy ->
+                val uName = unitsById[tcy.unitId]?.unitName.orEmpty()
+                uName.contains(trimmedQuery, ignoreCase = true)
+            }
+            val mobileDigits = t.mobileNumber.filter { it.isDigit() }
+            val matchesMobile = t.mobileNumber.contains(trimmedQuery, ignoreCase = true) ||
+                (queryDigits.isNotEmpty() && mobileDigits.contains(queryDigits))
+            val matchesQuery = trimmedQuery.isBlank() ||
+                t.fullName.contains(trimmedQuery, ignoreCase = true) ||
+                matchesMobile ||
+                matchesAssignedUnit
+            val isActive = activeTenancyByTenant.containsKey(t.tenantId)
+            val hasMovedOut = !isActive && tenantTenancies.isNotEmpty()
+            val matchesFilter = when (filter) {
+                "ACTIVE" -> isActive
+                "MOVED_OUT" -> hasMovedOut
+                "UNASSIGNED" -> !isActive && !hasMovedOut
+                else -> true
+            }
+            matchesQuery && matchesFilter
+        }
+    }
+
+    val subtitle = propertyIdFilter?.let { propsById[it]?.propertyName }
+
+    Scaffold(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("screen_tenant_list"),
+        containerColor = ScreenBackground,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            if (onBack == null) {
+                RbbBrandedTopBar(
+                    actions = {
+                        IconButton(
+                            onClick = { onOpenSettings?.invoke() ?: onAddTenant() },
+                            modifier = Modifier.testTag("tenants_profile_btn")
+                        ) {
+                            Icon(
+                                Icons.Filled.Person,
+                                contentDescription = "Profile and Settings",
+                                tint = NavyPrimary
+                            )
+                        }
+                    }
+                )
+            } else {
+                RbbTopBar(
+                    title = stringResource(R.string.tenants_title),
+                    subtitle = subtitle,
+                    onBack = onBack,
+                    actions = {
+                        IconButton(onClick = onAddTenant, modifier = Modifier.testTag("add_tenant_icon_btn")) {
+                            Icon(Icons.Filled.PersonAdd, contentDescription = stringResource(R.string.add_tenant), tint = NavyPrimary)
+                        }
+                    }
+                )
+            }
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (onBack == null) {
+                    item {
+                        RbbHeroBannerCard(
+                            title = stringResource(R.string.tenants_title),
+                            subtitle = stringResource(R.string.banner_tenants_subtitle),
+                            illustrationRes = R.drawable.ill_tenants_banner,
+                            illustrationContentDescription = "Tenants illustration",
+                            backdropColor = LightBlueCard,
+                            modifier = Modifier.testTag("tenants_hero_banner")
+                        )
+                    }
+                }
+
+                item {
+                    RbbSearchBar(
+                        query = query,
+                        onQueryChange = { query = it },
+                        placeholder = stringResource(R.string.search_tenants_placeholder)
+                    )
+                }
+
+                item {
+                    RbbFilterChipsRow(
+                        options = listOf(
+                            "ALL" to "All (${propertyFilteredTenants.size})",
+                            "ACTIVE" to "Active (${propertyFilteredTenants.count { activeTenancyByTenant.containsKey(it.tenantId) }})",
+                            "MOVED_OUT" to "Moved Out",
+                            "UNASSIGNED" to "Unassigned"
+                        ),
+                        selectedKey = filter,
+                        onSelect = { filter = it }
+                    )
+                }
+
+                if (filtered.isEmpty()) {
+                    item {
+                        RbbEmptyState(
+                            icon = Icons.Filled.People,
+                            title = stringResource(R.string.no_tenants_title),
+                            subtitle = stringResource(R.string.no_tenants_subtitle),
+                            actionLabel = stringResource(R.string.add_tenant),
+                            onAction = onAddTenant
+                        )
+                    }
+                } else {
+                    items(filtered, key = { it.tenantId }) { tenant ->
+                        val activeTcy = activeTenancyByTenant[tenant.tenantId]
+                        val unit = activeTcy?.let { unitsById[it.unitId] }
+                        val prop = activeTcy?.let { propsById[it.propertyId] }
+                        val hasMovedOut = activeTcy == null && (allTenanciesByTenant[tenant.tenantId]?.isNotEmpty() == true)
+                        val tenantBills = state.bills.filter { it.tenantId == tenant.tenantId }
+                        val outstanding = BillingEngine.computeTenantOutstandingPaise(tenantBills, state.allocations)
+
+                        RbbCard(
+                            onClick = { onOpenTenantDetails(tenant.tenantId) },
+                            modifier = Modifier.testTag("tenant_card_${tenant.tenantId}")
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TenantAvatar(name = tenant.fullName, photoPath = tenant.profilePhotoPath, size = 50)
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        tenant.fullName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = NavyPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(Modifier.height(3.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            Icons.Filled.Phone,
+                                            contentDescription = null,
+                                            tint = NavyPrimary.copy(alpha = 0.7f),
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            tenant.mobileNumber,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(Modifier.height(3.dp))
+                                    val unitInfo = when {
+                                        unit != null -> "${unit.unitName} • ${prop?.propertyName ?: ""}"
+                                        hasMovedOut -> "Moved Out"
+                                        else -> "Unassigned"
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            Icons.Filled.Apartment,
+                                            contentDescription = null,
+                                            tint = NavyPrimary.copy(alpha = 0.7f),
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            unitInfo,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Column(horizontalAlignment = Alignment.End) {
+                                    when {
+                                        activeTcy != null -> StatusPill(
+                                            stringResource(R.string.status_active),
+                                            SoftGreenSurface,
+                                            StatusGreen
+                                        )
+                                        hasMovedOut -> StatusPill(
+                                            stringResource(R.string.status_moved_out),
+                                            SoftOrangeSurface,
+                                            StatusOrange
+                                        )
+                                        else -> StatusPill("Unassigned", IceBlueSurface, NavyPrimary)
+                                    }
+                                    if (outstanding > 0L) {
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            "Due: ${MoneyFormatter.formatRupees(outstanding)}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = StatusRed,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(4.dp))
+                                Icon(
+                                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = TextMuted,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(ScreenBackground)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            ) {
+                RbbPrimaryButton(
+                    text = stringResource(R.string.add_tenant),
+                    icon = Icons.Filled.Add,
+                    onClick = onAddTenant,
+                    testTag = "add_tenant_bottom_btn"
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Screen 12: Tenant Details — WhatsApp-inspired 5-tab layout
+ * (BILLS | PAYMENTS | ELECTRICITY | DOCUMENTS | DEPOSIT)
+ * Preserves Edit Tenancy, Change Unit, Move Out, Safe Delete, and Tenancy History.
+ */
+@Composable
+fun TenantDetailsScreen(
+    tenantId: String,
+    state: RentBillBookUiState,
+    viewModel: RentBillBookViewModel,
+    onBack: () -> Unit,
+    onEditTenant: () -> Unit,
+    onAssignRoom: () -> Unit,
+    onEditTenancy: (String) -> Unit,
+    onChangeUnit: (String) -> Unit,
+    onMoveOut: (String) -> Unit,
+    onOpenDeposit: (String?) -> Unit,
+    onOpenBillDetails: (String) -> Unit,
+    onGenerateBill: (propertyId: String, tenancyId: String) -> Unit,
+    onOpenPaymentDetails: (String) -> Unit,
+    onRecordPayment: () -> Unit,
+    onOpenReadingDetails: (String) -> Unit,
+    onRecordReading: (propertyId: String, unitId: String) -> Unit
+) {
+    val tenant = remember(state.tenants, tenantId) {
+        state.tenants.firstOrNull { it.tenantId == tenantId }
+    }
+    val activeTenancy = remember(state.tenancies, tenantId) {
+        state.tenancies.firstOrNull { it.tenantId == tenantId && it.tenancyStatus == "ACTIVE" }
+    }
+    val pastTenancies = remember(state.tenancies, tenantId) {
+        state.tenancies
+            .filter { it.tenantId == tenantId && it.tenancyStatus != "ACTIVE" }
+            .sortedByDescending { it.moveOutDate ?: it.moveInDate }
+    }
+    val targetTenancy = activeTenancy ?: pastTenancies.firstOrNull()
+    val unit = remember(state.units, activeTenancy?.unitId) {
+        activeTenancy?.let { tcy -> state.units.firstOrNull { it.unitId == tcy.unitId } }
+    }
+    val targetUnit = remember(state.units, targetTenancy?.unitId) {
+        targetTenancy?.let { tcy -> state.units.firstOrNull { it.unitId == tcy.unitId } }
+    }
+    val property = remember(state.properties, activeTenancy?.propertyId) {
+        activeTenancy?.let { tcy -> state.properties.firstOrNull { it.propertyId == tcy.propertyId } }
+    }
+
+    val tenantBills = remember(state.bills, tenantId) {
+        TenantDetailsFilters.billsForTenant(state, tenantId)
+    }
+    val tenantPayments = remember(state.payments, tenantId) {
+        TenantDetailsFilters.paymentsForTenant(state, tenantId)
+    }
+    val tenantReadings = remember(state.meterReadings, targetTenancy) {
+        TenantDetailsFilters.readingsForTenancy(state, targetTenancy)
+    }
+    val tenantDocs = remember(state.documents, state.tenancies, tenantId) {
+        TenantDetailsFilters.documentsForTenant(state, tenantId)
+    }
+    val primaryDeposit = remember(state.deposits, targetTenancy?.tenancyId) {
+        TenantDetailsFilters.depositForTenancy(state, targetTenancy?.tenancyId)
+    }
+    val pastDeposits = remember(state.deposits, tenantId, targetTenancy?.tenancyId) {
+        TenantDetailsFilters.pastDepositsForTenant(state, tenantId, targetTenancy?.tenancyId)
+    }
+    val outstanding = remember(tenantBills, state.allocations) {
+        BillingEngine.computeTenantOutstandingPaise(tenantBills, state.allocations)
+    }
+
+    val propsById = remember(state.properties) { state.properties.associateBy { it.propertyId } }
+    val unitsById = remember(state.units) { state.units.associateBy { it.unitId } }
+    val billsById = remember(state.bills) { state.bills.associateBy { it.billId } }
+    val receiptsByPaymentId = remember(state.receipts) { state.receipts.associateBy { it.paymentId } }
+    val docsById = remember(state.documents) { state.documents.associateBy { it.documentId } }
+    val proofCountsByPaymentId = remember(state.documents) {
+        state.documents.filter { !it.paymentId.isNullOrBlank() }.groupingBy { it.paymentId!! }.eachCount()
+    }
+
+    val tabs = listOf(
+        RbbTabItem("bills", stringResource(R.string.tab_bills), tenantBills.size),
+        RbbTabItem("payments", stringResource(R.string.tab_payments), tenantPayments.size),
+        RbbTabItem("electricity", stringResource(R.string.tab_electricity), tenantReadings.size),
+        RbbTabItem("documents", stringResource(R.string.tab_documents), tenantDocs.size),
+        RbbTabItem("deposit", stringResource(R.string.tab_deposit))
+    )
+
+    val coroutineScope = rememberCoroutineScope()
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { tabs.size })
+    LaunchedEffect(tenantId) {
+        if (pagerState.currentPage != 0) {
+            pagerState.scrollToPage(0)
+        }
+    }
+    var tenancyExpanded by rememberSaveable(tenantId) { mutableStateOf(true) }
+    var selectedDocCategory by rememberSaveable(tenantId) {
+        mutableStateOf(TenantDetailsFilters.defaultDocumentCategory(tenantDocs))
+    }
+    var showMoreActionsMenu by remember { mutableStateOf(false) }
+    var showTenancyHistoryDialog by remember { mutableStateOf(false) }
+    var tenancyToDelete by remember { mutableStateOf<TenancyEntity?>(null) }
+    var tenancyToEditMoveOut by remember { mutableStateOf<TenancyEntity?>(null) }
+
+    var showAddDocDialog by remember { mutableStateOf(false) }
+    var docToPreview by remember { mutableStateOf<DocumentEntity?>(null) }
+    var docToDelete by remember { mutableStateOf<DocumentEntity?>(null) }
+    var showWhatsAppUnavailableDialog by remember { mutableStateOf(false) }
+
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val canRecordReading = activeTenancy != null && targetUnit != null && targetUnit.meterApplicable
+
+    fun launchDial() {
+        val intent = TenantCommunicationHelper.buildDialIntent(tenant?.mobileNumber)
+        if (intent == null) {
+            viewModel.showMessage(context.getString(R.string.msg_invalid_mobile_number))
+            return
+        }
+        runCatching { context.startActivity(intent) }.onFailure {
+            viewModel.showMessage(context.getString(R.string.msg_no_dialer_app))
+        }
+    }
+
+    fun launchSms() {
+        val intent = TenantCommunicationHelper.buildSmsIntent(tenant?.mobileNumber)
+        if (intent == null) {
+            viewModel.showMessage(context.getString(R.string.msg_invalid_mobile_number))
+            return
+        }
+        runCatching { context.startActivity(intent) }.onFailure {
+            viewModel.showMessage(context.getString(R.string.msg_no_sms_app))
+        }
+    }
+
+    fun launchWhatsApp() {
+        when (val result = TenantCommunicationHelper.buildWhatsAppIntent(context, tenant?.mobileNumber)) {
+            WhatsAppLaunchResult.InvalidNumber -> {
+                viewModel.showMessage(context.getString(R.string.msg_invalid_mobile_number))
+            }
+            is WhatsAppLaunchResult.WhatsAppUnavailable -> {
+                showWhatsAppUnavailableDialog = true
+            }
+            is WhatsAppLaunchResult.Ready -> {
+                runCatching { context.startActivity(result.intent) }.onFailure {
+                    showWhatsAppUnavailableDialog = true
+                }
+            }
+        }
+    }
+
+    Scaffold(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("screen_tenant_details"),
+        containerColor = ScreenBackground,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            RbbTopBar(
+                title = stringResource(R.string.tenant_details_title),
+                onBack = onBack,
+                actions = {
+                    if (tenant != null) {
+                        IconButton(onClick = onEditTenant, modifier = Modifier.testTag("edit_tenant_btn")) {
+                            Icon(Icons.Filled.Edit, contentDescription = "Edit tenant", tint = NavyPrimary)
+                        }
+                    }
+                }
+            )
+        },
+        bottomBar = {
+            if (tenant != null) {
+                when (pagerState.currentPage) {
+                    0 -> if (activeTenancy != null) {
+                        RbbBottomFormCtaBar {
+                            RbbPrimaryButton(
+                                text = stringResource(R.string.generate_bill_title),
+                                icon = Icons.AutoMirrored.Filled.ReceiptLong,
+                                onClick = { onGenerateBill(activeTenancy.propertyId, activeTenancy.tenancyId) },
+                                testTag = "tenant_bills_generate_btn"
+                            )
+                        }
+                    } else {
+                        Spacer(Modifier.navigationBarsPadding())
+                    }
+                    1 -> RbbBottomFormCtaBar {
+                        RbbPrimaryButton(
+                            text = stringResource(R.string.record_payment_title),
+                            icon = Icons.Filled.AccountBalanceWallet,
+                            onClick = onRecordPayment,
+                            testTag = "tenant_payments_record_btn"
+                        )
+                    }
+                    2 -> if (canRecordReading && activeTenancy != null) {
+                        RbbBottomFormCtaBar {
+                            RbbPrimaryButton(
+                                text = stringResource(R.string.record_reading_title),
+                                icon = Icons.Filled.Bolt,
+                                onClick = { onRecordReading(activeTenancy.propertyId, activeTenancy.unitId) },
+                                testTag = "tenant_electricity_record_btn"
+                            )
+                        }
+                    } else {
+                        Spacer(Modifier.navigationBarsPadding())
+                    }
+                    3 -> RbbBottomFormCtaBar {
+                        RbbPrimaryButton(
+                            text = stringResource(R.string.action_add_document),
+                            icon = Icons.Filled.CloudUpload,
+                            onClick = { showAddDocDialog = true },
+                            testTag = "tenant_documents_add_btn"
+                        )
+                    }
+                    else -> Spacer(Modifier.navigationBarsPadding())
+                }
+            }
+        }
+    ) { innerPadding ->
+        if (tenant == null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentAlignment = Alignment.Center
+            ) {
+                RbbEmptyState(
+                    icon = Icons.Filled.Person,
+                    title = "Tenant not found",
+                    subtitle = "Please return to the tenants list."
+                )
+            }
+            return@Scaffold
+        }
+
+        // Single unified vertical scroll area hosting HorizontalPager for smooth tab swiping
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 20.dp)
+                .testTag("tenant_details_scroll"),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // 1. Tenant Profile Header Card with Property Illustration & Communication Row
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp)
+            ) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = LightBlueCard,
+                        shadowElevation = 2.dp,
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.85f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("tenant_profile_card")
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            colors = listOf(SurfaceElevated, IceBlueSurface)
+                                        )
+                                    )
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ill_home_banner_building),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Fit,
+                                    alpha = 0.88f,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .width(104.dp)
+                                        .height(74.dp)
+                                        .padding(end = 4.dp, top = 6.dp)
+                                )
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(62.dp)
+                                            .clip(CircleShape)
+                                            .border(2.5.dp, SurfaceWhite, CircleShape)
+                                            .background(IceBlueSurface),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        TenantAvatar(
+                                            name = tenant.fullName,
+                                            photoPath = tenant.profilePhotoPath,
+                                            size = 58
+                                        )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = tenant.fullName,
+                                            style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp),
+                                            color = NavyPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(Modifier.height(2.dp))
+                                        @OptIn(ExperimentalFoundationApi::class)
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .combinedClickable(
+                                                    onClick = {},
+                                                    onLongClickLabel = context.getString(R.string.msg_mobile_number_copied),
+                                                    onLongClick = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        if (TenantCommunicationHelper.copyMobileToClipboard(context, tenant.mobileNumber)) {
+                                                            viewModel.showMessage(context.getString(R.string.msg_mobile_number_copied))
+                                                        } else {
+                                                            viewModel.showMessage(context.getString(R.string.msg_invalid_mobile_number))
+                                                        }
+                                                    }
+                                                )
+                                                .padding(vertical = 4.dp, horizontal = 2.dp)
+                                                .testTag("tenant_mobile_number_row")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Phone,
+                                                contentDescription = "Tenant mobile number",
+                                                tint = NavyPrimary.copy(alpha = 0.72f),
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(Modifier.width(5.dp))
+                                            Text(
+                                                text = tenant.mobileNumber.ifBlank { "No mobile number" },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (tenant.mobileNumber.isBlank()) TextMuted else TextPrimary,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                        Spacer(Modifier.height(6.dp))
+                                        Row(
+                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            val typeText = TenantType.fromString(tenant.tenantType).label
+                                            Surface(
+                                                shape = RoundedCornerShape(16.dp),
+                                                color = SurfaceWhite,
+                                                border = BorderStroke(1.dp, BorderSubtle.copy(alpha = 0.7f))
+                                            ) {
+                                                Text(
+                                                    text = typeText,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = NavyPrimary,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                            if (tenant.memberCount > 0) {
+                                                val membersText = if (tenant.memberCount > 1) "${tenant.memberCount} Members" else "1 Member"
+                                                Surface(
+                                                    shape = RoundedCornerShape(16.dp),
+                                                    color = SurfaceWhite,
+                                                    border = BorderStroke(1.dp, BorderSubtle.copy(alpha = 0.7f))
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.People,
+                                                            contentDescription = null,
+                                                            tint = NavyPrimary,
+                                                            modifier = Modifier.size(13.dp)
+                                                        )
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text(
+                                                            text = membersText,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = NavyPrimary,
+                                                            fontWeight = FontWeight.SemiBold
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            when {
+                                                activeTenancy != null -> StatusPill(stringResource(R.string.status_active), SoftGreenSurface, StatusGreen)
+                                                pastTenancies.isNotEmpty() -> StatusPill(stringResource(R.string.status_moved_out), SoftOrangeSurface, StatusOrange)
+                                                else -> StatusPill("Unassigned", IceBlueSurface, NavyPrimary)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider(color = DividerLight, thickness = 1.dp)
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(SurfaceElevated)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                TenantCommunicationActionChip(
+                                    icon = Icons.AutoMirrored.Filled.Chat,
+                                    label = stringResource(R.string.action_whatsapp),
+                                    containerColor = SoftGreenSurface,
+                                    contentColor = StatusGreen,
+                                    borderColor = StatusGreen.copy(alpha = 0.28f),
+                                    testTag = "tenant_action_whatsapp_btn",
+                                    onClick = { launchWhatsApp() },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TenantCommunicationActionChip(
+                                    icon = Icons.Filled.Call,
+                                    label = stringResource(R.string.action_call),
+                                    containerColor = IceBlueSurface,
+                                    contentColor = BrandBlue,
+                                    borderColor = BrandBlue.copy(alpha = 0.25f),
+                                    testTag = "tenant_action_call_btn",
+                                    onClick = { launchDial() },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TenantCommunicationActionChip(
+                                    icon = Icons.Filled.Sms,
+                                    label = stringResource(R.string.action_sms),
+                                    containerColor = SoftOrangeSurface,
+                                    contentColor = StatusOrange,
+                                    borderColor = StatusOrange.copy(alpha = 0.28f),
+                                    testTag = "tenant_action_sms_btn",
+                                    onClick = { launchSms() },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+
+            // 2. Property & Unit Collapsible Card + 3x2 Tenancy Info Grid + Financial Summary + Actions
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+            ) {
+                    if (activeTenancy != null && unit != null) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = SurfaceWhite,
+                            shadowElevation = 2.dp,
+                            border = BorderStroke(1.dp, BorderSubtle.copy(alpha = 0.8f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("tenant_active_tenancy_card")
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                // Property & Unit Header Row with Expand/Collapse Toggle
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(SurfaceElevated)
+                                        .clickable { tenancyExpanded = !tenancyExpanded }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                                        .testTag("toggle_tenancy_summary_btn"),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .background(IceBlueSurface),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Home,
+                                            contentDescription = null,
+                                            tint = BrandBlue,
+                                            modifier = Modifier.size(21.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${unit.unitName} • ${property?.propertyName ?: "Property"}",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
+                                            color = NavyPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "Rent ${MoneyFormatter.formatRupees(activeTenancy.monthlyRentPaise)} • Due ${MoneyFormatter.formatRupees(outstanding)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (outstanding > 0L) StatusRed else StatusGreen,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = if (tenancyExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                        contentDescription = if (tenancyExpanded) "Collapse tenancy summary" else "Expand tenancy summary",
+                                        tint = NavyPrimary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+
+                                AnimatedVisibility(visible = tenancyExpanded) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        HorizontalDivider(color = DividerLight)
+
+                                        // 3x2 Tenancy Information Grid — Row 1
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 10.dp),
+                                            verticalAlignment = Alignment.Top
+                                        ) {
+                                            TenancyGridCell(
+                                                icon = Icons.Filled.Apartment,
+                                                iconTint = BrandBlue,
+                                                label = "Property",
+                                                value = property?.propertyName ?: "—",
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            TenancyGridVerticalDivider()
+                                            TenancyGridCell(
+                                                icon = Icons.Filled.MeetingRoom,
+                                                iconTint = StatusOrange,
+                                                label = "Room / Unit",
+                                                value = unit.unitName,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            TenancyGridVerticalDivider()
+                                            TenancyGridCell(
+                                                icon = Icons.Filled.CalendarMonth,
+                                                iconTint = BrandBlue,
+                                                label = "Move-in Date",
+                                                value = DateUtils.formatDisplayDate(activeTenancy.moveInDate),
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+
+                                        HorizontalDivider(color = DividerLight)
+
+                                        // 3x2 Tenancy Information Grid — Row 2
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 10.dp),
+                                            verticalAlignment = Alignment.Top
+                                        ) {
+                                            TenancyGridCell(
+                                                icon = Icons.Filled.CurrencyRupee,
+                                                iconTint = StatusOrange,
+                                                label = "Monthly Rent",
+                                                value = MoneyFormatter.formatRupees(activeTenancy.monthlyRentPaise),
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            TenancyGridVerticalDivider()
+                                            TenancyGridCell(
+                                                icon = Icons.Filled.Bolt,
+                                                iconTint = StatusOrange,
+                                                label = "Electricity Rate",
+                                                value = "${MoneyFormatter.formatRupees(activeTenancy.electricityRatePaise)} / Unit",
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            TenancyGridVerticalDivider()
+                                            TenancyGridCell(
+                                                icon = Icons.Filled.Speed,
+                                                iconTint = BrandBlue,
+                                                label = "Initial Meter",
+                                                value = "${activeTenancy.initialMeterReading} Units",
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+
+                                        HorizontalDivider(color = DividerLight)
+
+                                        // Financial Summary Row (Outstanding + Security Deposit)
+                                        val isDepRefunded = primaryDeposit?.status == "REFUNDED"
+                                        val isDepPaid = !isDepRefunded &&
+                                            (activeTenancy.depositStatus == "PAID" || activeTenancy.depositAmountPaise > 0L)
+                                        val depositValueText = when {
+                                            isDepRefunded && primaryDeposit != null -> "Refunded (${MoneyFormatter.formatRupees(primaryDeposit.depositAmountPaise)})"
+                                            isDepPaid -> "Paid (${MoneyFormatter.formatRupees(activeTenancy.depositAmountPaise)})"
+                                            else -> "Unpaid"
+                                        }
+                                        val depositColor = when {
+                                            isDepRefunded -> BrandBlue
+                                            isDepPaid -> StatusGreen
+                                            else -> StatusOrange
+                                        }
+                                        val depositBg = when {
+                                            isDepRefunded -> IceBlueSurface
+                                            isDepPaid -> SoftGreenSurface
+                                            else -> SoftOrangeSurface
+                                        }
+
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            FinancialSummaryBadgeRow(
+                                                icon = Icons.Filled.CurrencyRupee,
+                                                badgeBg = if (outstanding > 0L) SoftRedSurface else SoftGreenSurface,
+                                                badgeTint = if (outstanding > 0L) StatusRed else StatusGreen,
+                                                label = "Outstanding",
+                                                value = MoneyFormatter.formatRupees(outstanding),
+                                                valueColor = if (outstanding > 0L) StatusRed else StatusGreen,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            FinancialSummaryBadgeRow(
+                                                icon = Icons.Filled.VerifiedUser,
+                                                badgeBg = depositBg,
+                                                badgeTint = depositColor,
+                                                label = "Security Deposit",
+                                                value = depositValueText,
+                                                valueColor = depositColor,
+                                                modifier = Modifier.weight(1.15f)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                HorizontalDivider(color = DividerLight)
+
+                                // Tenancy Actions Row: Edit Tenancy | Change Unit | More Actions
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CompactActionChip(
+                                        label = "Edit Tenancy",
+                                        icon = Icons.Filled.Edit,
+                                        tint = NavyPrimary,
+                                        onClick = { onEditTenancy(activeTenancy.tenancyId) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("edit_active_tenancy_btn")
+                                    )
+                                    CompactActionChip(
+                                        label = "Change Unit",
+                                        icon = Icons.Filled.SwapHoriz,
+                                        tint = BrandBlue,
+                                        onClick = { onChangeUnit(activeTenancy.tenancyId) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("change_unit_tenancy_btn")
+                                    )
+                                    Box {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = SurfaceWhite,
+                                            border = BorderStroke(1.dp, BorderSubtle),
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .clip(CircleShape)
+                                                .clickable { showMoreActionsMenu = true }
+                                                .testTag("tenancy_more_actions_btn")
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.MoreVert,
+                                                    contentDescription = "More Tenancy Actions",
+                                                    tint = NavyPrimary,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
+                                        DropdownMenu(
+                                            expanded = showMoreActionsMenu,
+                                            onDismissRequest = { showMoreActionsMenu = false }
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.move_out_title), color = StatusRed, fontWeight = FontWeight.Medium) },
+                                                leadingIcon = {
+                                                    Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null, tint = StatusRed)
+                                                },
+                                                onClick = {
+                                                    showMoreActionsMenu = false
+                                                    onMoveOut(activeTenancy.tenancyId)
+                                                },
+                                                modifier = Modifier.testTag("menu_move_out_tenant")
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Delete Tenancy", color = StatusRed) },
+                                                leadingIcon = {
+                                                    Icon(Icons.Filled.Delete, contentDescription = null, tint = StatusRed)
+                                                },
+                                                onClick = {
+                                                    showMoreActionsMenu = false
+                                                    tenancyToDelete = activeTenancy
+                                                },
+                                                modifier = Modifier.testTag("menu_delete_tenancy")
+                                            )
+                                            if (pastTenancies.isNotEmpty()) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Tenancy History (${pastTenancies.size})") },
+                                                    leadingIcon = {
+                                                        Icon(Icons.Filled.History, contentDescription = null, tint = NavyPrimary)
+                                                    },
+                                                    onClick = {
+                                                        showMoreActionsMenu = false
+                                                        showTenancyHistoryDialog = true
+                                                    },
+                                                    modifier = Modifier.testTag("menu_tenancy_history")
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = SoftBeige,
+                            border = BorderStroke(1.dp, BorderSubtle.copy(alpha = 0.8f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("No Active Unit Assigned", style = MaterialTheme.typography.titleSmall, color = NavyPrimary, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = if (pastTenancies.isNotEmpty()) {
+                                                "Moved out • ${pastTenancies.size} past tenancy record(s)"
+                                            } else {
+                                                "Assign a vacant unit to begin billing."
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextSecondary
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        if (pastTenancies.isNotEmpty()) {
+                                            TextButton(
+                                                onClick = { showTenancyHistoryDialog = true },
+                                                modifier = Modifier.testTag("open_past_tenancy_history_btn")
+                                            ) {
+                                                Text("History", color = BrandBlue)
+                                            }
+                                        }
+                                        TextButton(
+                                            onClick = onAssignRoom,
+                                            modifier = Modifier.testTag("assign_room_from_tenant_btn")
+                                        ) {
+                                            Text("Assign Unit", color = NavyPrimary, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                                if (outstanding > 0L) {
+                                    Text(
+                                        text = "Outstanding Balance: ${MoneyFormatter.formatRupees(outstanding)}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = StatusRed,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+            // 3. Five Horizontally Arranged Tabs (bidirectionally synchronized with HorizontalPager)
+            RbbWhatsAppTabBar(
+                tabs = tabs,
+                selectedIndex = pagerState.currentPage,
+                onSelectTab = { index ->
+                    coroutineScope.launch { pagerState.animateScrollToPage(index) }
+                },
+                scrollable = true,
+                modifier = Modifier.testTag("tenant_details_tab_bar")
+            )
+
+            // 4. Swipeable 5-Tab HorizontalPager (Bills -> Payments -> Electricity -> Documents -> Deposit)
+            HorizontalPager(
+                state = pagerState,
+                verticalAlignment = Alignment.Top,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 260.dp)
+                    .testTag("tenant_details_pager")
+            ) { page ->
+                when (page) {
+                    0 -> TenantBillsTabContent(
+                        bills = tenantBills,
+                        activeTenancy = activeTenancy,
+                        unitsById = unitsById,
+                        onOpenBillDetails = onOpenBillDetails,
+                        onGenerateBill = onGenerateBill
+                    )
+                    1 -> TenantPaymentsTabContent(
+                        payments = tenantPayments,
+                        billsById = billsById,
+                        receiptsByPaymentId = receiptsByPaymentId,
+                        proofCountsByPaymentId = proofCountsByPaymentId,
+                        onOpenPaymentDetails = onOpenPaymentDetails,
+                        onRecordPayment = onRecordPayment
+                    )
+                    2 -> TenantElectricityTabContent(
+                        readings = tenantReadings,
+                        activeTenancy = activeTenancy,
+                        targetUnit = targetUnit,
+                        propsById = propsById,
+                        unitsById = unitsById,
+                        docsById = docsById,
+                        onOpenReadingDetails = onOpenReadingDetails,
+                        onRecordReading = onRecordReading
+                    )
+                    3 -> TenantDocumentsTabContent(
+                        allDocs = tenantDocs,
+                        selectedCategory = selectedDocCategory,
+                        onSelectCategory = { selectedDocCategory = it },
+                        onPreviewDoc = { docToPreview = it },
+                        onDeleteDoc = { docToDelete = it },
+                        onOpenAddDocDialog = { showAddDocDialog = true }
+                    )
+                    else -> TenantDepositTabContent(
+                        primaryDeposit = primaryDeposit,
+                        pastDeposits = pastDeposits,
+                        activeTenancy = activeTenancy,
+                        targetTenancy = targetTenancy,
+                        unitsById = unitsById,
+                        onEditTenancy = onEditTenancy,
+                        onMoveOut = onMoveOut,
+                        onOpenDepositHistory = onOpenDeposit
+                    )
+                }
+            }
+        }
+    }
+
+    // Documents Tab Overlays (Add Document with Camera + Picker, Preview, Delete Confirmation)
+    TenantDocumentsOverlays(
+        tenantId = tenantId,
+        targetTenancy = targetTenancy,
+        initialCategory = selectedDocCategory,
+        showAddDialog = showAddDocDialog,
+        docToPreview = docToPreview,
+        docToDelete = docToDelete,
+        viewModel = viewModel,
+        onDismissAddDialog = { showAddDocDialog = false },
+        onDocumentAddedInCategory = { cat -> selectedDocCategory = cat },
+        onDismissPreview = { docToPreview = null },
+        onDismissDelete = { docToDelete = null }
+    )
+
+    // Past Tenancy History Dialog (preserves Edit Move-out Date & Safe Delete for past tenancies)
+    if (showTenancyHistoryDialog) {
+        AlertDialog(
+            onDismissRequest = { showTenancyHistoryDialog = false },
+            title = { Text("Past Tenancy History", color = NavyPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    pastTenancies.forEach { past ->
+                        val pastUnit = state.units.firstOrNull { it.unitId == past.unitId }
+                        val pastProp = state.properties.firstOrNull { it.propertyId == past.propertyId }
+                        val pastLinks = viewModel.tenancyLinkSummary(past.tenancyId)
+                        RbbCard(modifier = Modifier.testTag("past_tenancy_card_${past.tenancyId}")) {
+                            Text(
+                                "${pastUnit?.unitName ?: "Unit"} • ${pastProp?.propertyName ?: "Property"}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = NavyPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "Move-in: ${DateUtils.formatDisplayDate(past.moveInDate)} • Move-out: ${DateUtils.formatDisplayDate(past.moveOutDate)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                            Text(
+                                "Rent: ${MoneyFormatter.formatRupees(past.monthlyRentPaise)} • ${pastLinks.billCount} bill(s), ${pastLinks.paymentCount} payment(s)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextMuted
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        showTenancyHistoryDialog = false
+                                        tenancyToEditMoveOut = past
+                                    }
+                                ) { Text("Edit Move-out", color = BrandBlue) }
+                                TextButton(
+                                    onClick = {
+                                        showTenancyHistoryDialog = false
+                                        tenancyToDelete = past
+                                    }
+                                ) { Text("Delete", color = StatusRed) }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showTenancyHistoryDialog = false }) { Text("Close") }
+            }
+        )
+    }
+
+    // Safe Delete Tenancy Dialog
+    tenancyToDelete?.let { tcy ->
+        val links = viewModel.tenancyLinkSummary(tcy.tenancyId)
+        val tcyUnitName = state.units.firstOrNull { it.unitId == tcy.unitId }?.unitName ?: "this unit"
+
+        if (links.canPermanentlyDelete) {
+            AlertDialog(
+                onDismissRequest = { tenancyToDelete = null },
+                title = { Text("Delete Tenancy?") },
+                text = {
+                    Text(
+                        "No bills, payments, meter readings, or deposits are linked to this tenancy. Deleting it will permanently remove the tenancy record and mark $tcyUnitName as VACANT. The tenant and property records will remain untouched."
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            viewModel.deleteTenancySafely(tcy.tenancyId) { res ->
+                                res.onSuccess {
+                                    viewModel.showMessage("Tenancy deleted. $tcyUnitName is now vacant.")
+                                }.onFailure { err ->
+                                    viewModel.showMessage(err.message ?: "Could not delete tenancy.")
+                                }
+                            }
+                            tenancyToDelete = null
+                        }
+                    ) { Text("Delete Permanently", color = StatusRed, fontWeight = FontWeight.Bold) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { tenancyToDelete = null }) { Text("Cancel") }
+                }
+            )
+        } else {
+            val parts = buildList {
+                if (links.billCount > 0) add("${links.billCount} bill(s)")
+                if (links.paymentCount > 0) add("${links.paymentCount} payment(s)")
+                if (links.readingCount > 0) add("${links.readingCount} meter reading(s)")
+                if (links.depositCount > 0) add("${links.depositCount} security deposit record(s)")
+            }.joinToString(", ")
+            AlertDialog(
+                onDismissRequest = { tenancyToDelete = null },
+                title = { Text("Cannot Permanently Delete Tenancy") },
+                text = {
+                    Text(
+                        "This tenancy already has linked financial or meter history ($parts). Permanent deletion is blocked to protect your ledger.\n\n" +
+                            if (tcy.tenancyStatus == "ACTIVE") {
+                                "Use Move Out to close this tenancy cleanly and free $tcyUnitName, or use Change Unit to reassign the tenant."
+                            } else {
+                                "Past tenancies with financial history are preserved for audit and reporting accuracy."
+                            }
+                    )
+                },
+                confirmButton = {
+                    if (tcy.tenancyStatus == "ACTIVE") {
+                        TextButton(
+                            onClick = {
+                                val id = tcy.tenancyId
+                                tenancyToDelete = null
+                                onMoveOut(id)
+                            }
+                        ) { Text("Go to Move Out", color = BrandBlue, fontWeight = FontWeight.Bold) }
+                    } else {
+                        TextButton(onClick = { tenancyToDelete = null }) { Text("Understood") }
+                    }
+                },
+                dismissButton = {
+                    if (tcy.tenancyStatus == "ACTIVE") {
+                        TextButton(onClick = { tenancyToDelete = null }) { Text("Cancel") }
+                    }
+                }
+            )
+        }
+    }
+
+    // Edit Move-out Date Correction Dialog (Past Tenancies)
+    tenancyToEditMoveOut?.let { past ->
+        var editedMoveOutDate by remember(past.tenancyId) {
+            mutableStateOf(past.moveOutDate ?: DateUtils.todayIso())
+        }
+        var editedNotes by remember(past.tenancyId) { mutableStateOf(past.notes ?: "") }
+        var dialogError by remember { mutableStateOf<String?>(null) }
+        var isUpdatingMoveOut by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { if (!isUpdatingMoveOut) tenancyToEditMoveOut = null },
+            title = { Text("Edit Move-out Date") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Move-in Date: ${DateUtils.formatDisplayDate(past.moveInDate)}. Correcting the move-out date updates your tenancy history and records an audit entry without altering past bills.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    RbbDatePickerField(
+                        label = "Move-out Date",
+                        isoDate = editedMoveOutDate,
+                        onDateSelected = { editedMoveOutDate = it; dialogError = null },
+                        required = true,
+                        testTag = "edit_past_moveout_picker"
+                    )
+                    RbbFormField(
+                        label = "Correction Notes (Optional)",
+                        value = editedNotes,
+                        onValueChange = { editedNotes = it },
+                        placeholder = "Reason for date adjustment",
+                        singleLine = false
+                    )
+                    if (!dialogError.isNullOrBlank()) {
+                        Text(dialogError!!, color = StatusRed, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isUpdatingMoveOut,
+                    onClick = {
+                        if (isUpdatingMoveOut) return@TextButton
+                        isUpdatingMoveOut = true
+                        viewModel.updateTenancyMoveOutDate(
+                            tenancyId = past.tenancyId,
+                            newMoveOutDate = editedMoveOutDate,
+                            notes = editedNotes.trim().ifBlank { null }
+                        ) { res ->
+                            isUpdatingMoveOut = false
+                            res.onSuccess {
+                                viewModel.showMessage("Move-out date updated.")
+                                tenancyToEditMoveOut = null
+                            }.onFailure { err ->
+                                dialogError = err.message ?: "Invalid move-out date"
+                            }
+                        }
+                    }
+                ) { Text("Save Date", color = NavyPrimary, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { if (!isUpdatingMoveOut) tenancyToEditMoveOut = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showWhatsAppUnavailableDialog && tenant != null) {
+        AlertDialog(
+            onDismissRequest = { showWhatsAppUnavailableDialog = false },
+            modifier = Modifier.testTag("whatsapp_unavailable_dialog"),
+            title = { Text(stringResource(R.string.msg_whatsapp_unavailable_title)) },
+            text = {
+                Text(
+                    text = stringResource(R.string.msg_whatsapp_unavailable_body, tenant.fullName),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            showWhatsAppUnavailableDialog = false
+                            launchDial()
+                        },
+                        modifier = Modifier.testTag("whatsapp_fallback_call_btn")
+                    ) {
+                        Text(stringResource(R.string.action_call), color = BrandBlue, fontWeight = FontWeight.Bold)
+                    }
+                    TextButton(
+                        onClick = {
+                            showWhatsAppUnavailableDialog = false
+                            launchSms()
+                        },
+                        modifier = Modifier.testTag("whatsapp_fallback_sms_btn")
+                    ) {
+                        Text(stringResource(R.string.action_sms), color = StatusOrange, fontWeight = FontWeight.Bold)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showWhatsAppUnavailableDialog = false }) {
+                    Text("Close")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun TenantCommunicationActionChip(
+    icon: ImageVector,
+    label: String,
+    containerColor: Color,
+    contentColor: Color,
+    borderColor: Color,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = contentColor,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun TenancyGridCell(
+    icon: ImageVector,
+    iconTint: Color,
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.padding(horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+            color = TextSecondary,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+            color = NavyPrimary,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun TenancyGridVerticalDivider() {
+    Box(
+        modifier = Modifier
+            .width(1.dp)
+            .height(50.dp)
+            .background(DividerLight)
+    )
+}
+
+@Composable
+private fun FinancialSummaryBadgeRow(
+    icon: ImageVector,
+    badgeBg: Color,
+    badgeTint: Color,
+    label: String,
+    value: String,
+    valueColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(badgeBg),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = badgeTint,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                color = TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                color = valueColor,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactActionChip(
+    label: String,
+    icon: ImageVector,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = SurfaceWhite,
+        border = BorderStroke(1.dp, BorderSubtle),
+        modifier = modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = NavyPrimary,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/**
+ * Screen 13: Add / Edit Tenant
+ */
+@Composable
+fun AddEditTenantScreen(
+    tenantId: String?,
+    state: RentBillBookUiState,
+    viewModel: RentBillBookViewModel,
+    onBack: () -> Unit,
+    onSaved: (String) -> Unit
+) {
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    val existing = remember(tenantId, state.tenants) {
+        tenantId?.let { id -> state.tenants.firstOrNull { it.tenantId == id } }
+    }
+    var fullName by remember(existing) { mutableStateOf(existing?.fullName ?: "") }
+    var mobile by remember(existing) { mutableStateOf(existing?.mobileNumber ?: "") }
+    var tenantType by remember(existing) { mutableStateOf(existing?.tenantType ?: "INDIVIDUAL") }
+    var memberCount by remember(existing) { mutableIntStateOf(existing?.memberCount ?: 1) }
+    var notes by remember(existing) { mutableStateOf(existing?.notes ?: "") }
+    var photoPath by remember(existing) { mutableStateOf(existing?.profilePhotoPath) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) photoPath = uri.toString()
+    }
+
+    val cameraCapture = rememberCameraCaptureController(
+        prefix = "tenant_avatar",
+        onCaptured = { uri -> photoPath = uri.toString() },
+        onPermissionDenied = {
+            viewModel.showMessage("Camera permission denied. Choose a photo from gallery instead.")
+        }
+    )
+
+    fun submitTenant() {
+        keyboardController?.hide()
+        focusManager.clearFocus()
+        if (fullName.isBlank()) {
+            errorText = "Full name is required."
+            return
+        }
+        val digitsCount = mobile.count { it.isDigit() }
+        if (digitsCount !in 7..15) {
+            errorText = "Please enter a valid 7 to 15 digit mobile number."
+            return
+        }
+        viewModel.saveTenant(
+            tenantId = existing?.tenantId,
+            fullName = fullName.trim(),
+            mobile = mobile.trim(),
+            tenantType = tenantType,
+            memberCount = memberCount,
+            photoPath = photoPath,
+            notes = notes.trim().ifBlank { null }
+        ) { res ->
+            res.onSuccess { saved ->
+                viewModel.showMessage("Tenant saved.")
+                onSaved(saved.tenantId)
+            }.onFailure { err ->
+                errorText = err.message ?: "Failed to save tenant"
+            }
+        }
+    }
+
+    Scaffold(
+        containerColor = ScreenBackground,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            RbbFormHeaderBanner(
+                title = if (existing == null) stringResource(R.string.add_tenant) else "Edit Tenant",
+                subtitle = stringResource(R.string.subtitle_add_tenant),
+                illustrationRes = R.drawable.ill_qa_add_tenant,
+                onBack = onBack,
+                bannerTestTag = "add_tenant_hero_banner"
+            )
+        },
+        bottomBar = {
+            RbbBottomFormCtaBar {
+                RbbPrimaryButton(
+                    text = if (existing == null) stringResource(R.string.action_save_tenant) else "Update Tenant",
+                    icon = Icons.Filled.CheckCircle,
+                    onClick = { submitTenant() },
+                    testTag = "save_tenant_btn"
+                )
+            }
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Tenant Avatar & Photo Upload Card
+            RbbCard {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    TenantAvatar(name = fullName.ifBlank { "T" }, photoPath = photoPath, size = 86)
+                    Spacer(Modifier.height(10.dp))
+                    Text("Tenant Photo (Optional)", style = MaterialTheme.typography.labelLarge, color = NavyPrimary)
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { cameraCapture.capture() }
+                                .testTag("capture_tenant_photo_btn"),
+                            shape = RoundedCornerShape(12.dp),
+                            color = IceBlueSurface,
+                            border = BorderStroke(1.dp, BrandBlue.copy(alpha = 0.35f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(Icons.Filled.CameraAlt, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Camera", style = MaterialTheme.typography.labelMedium, color = NavyPrimary, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    photoPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                }
+                                .testTag("pick_tenant_photo_btn"),
+                            shape = RoundedCornerShape(12.dp),
+                            color = SoftPurpleSurface,
+                            border = BorderStroke(1.dp, StatusPurple.copy(alpha = 0.3f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = StatusPurple, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Gallery", style = MaterialTheme.typography.labelMedium, color = NavyPrimary, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    if (!photoPath.isNullOrBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        TextButton(
+                            onClick = { photoPath = null },
+                            modifier = Modifier.testTag("remove_tenant_photo_btn")
+                        ) {
+                            Text("Remove Photo", color = StatusRed, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+
+            // Contact & Occupancy Details Card
+            RbbCard {
+                Text("Personal & Household Details", style = MaterialTheme.typography.titleSmall, color = NavyPrimary, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(12.dp))
+
+                RbbFormField(
+                    label = "Full Name",
+                    value = fullName,
+                    onValueChange = { fullName = it; errorText = null },
+                    placeholder = "Enter tenant's full name",
+                    required = true,
+                    leadingIcon = Icons.Filled.Person,
+                    imeAction = ImeAction.Next,
+                    keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Next) }),
+                    testTag = "tenant_name_input"
+                )
+
+                Spacer(Modifier.height(14.dp))
+                RbbFormField(
+                    label = "Mobile Number",
+                    value = mobile,
+                    onValueChange = { mobile = it; errorText = null },
+                    placeholder = "+91 98230 45123",
+                    required = true,
+                    leadingIcon = Icons.Filled.Phone,
+                    keyboardType = KeyboardType.Phone,
+                    imeAction = ImeAction.Next,
+                    keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Next) }),
+                    testTag = "tenant_mobile_input"
+                )
+
+                Spacer(Modifier.height(14.dp))
+                Text("Tenant Type", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                Spacer(Modifier.height(8.dp))
+                RbbFilterChipsRow(
+                    options = TenantType.entries.map { it.name to it.label },
+                    selectedKey = tenantType,
+                    onSelect = { tenantType = it }
+                )
+
+                Spacer(Modifier.height(14.dp))
+                Text("No. of Members", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                Spacer(Modifier.height(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = ScreenBackground,
+                    border = BorderStroke(1.dp, BorderSubtle)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        IconButton(
+                            onClick = { if (memberCount > 1) memberCount-- },
+                            modifier = Modifier.testTag("member_minus_btn")
+                        ) {
+                            Icon(Icons.Filled.Remove, contentDescription = "Decrease members", tint = NavyPrimary)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.People, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = memberCount.toString(),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        IconButton(
+                            onClick = { if (memberCount < 50) memberCount++ },
+                            modifier = Modifier.testTag("member_plus_btn")
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = "Increase members", tint = NavyPrimary)
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+                RbbFormField(
+                    label = "Notes (Optional)",
+                    value = notes,
+                    onValueChange = { notes = it },
+                    placeholder = "e.g. Student, Office employee, etc.",
+                    leadingIcon = Icons.Filled.Description,
+                    imeAction = ImeAction.Done,
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                        }
+                    ),
+                    singleLine = false,
+                    testTag = "tenant_notes_input"
+                )
+            }
+
+            if (errorText != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = SoftRedSurface,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        errorText!!,
+                        color = StatusRed,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+/**
+ * Screen 14: Tenant Documents
+ */
+@Composable
+fun TenantDocumentsScreen(
+    tenantId: String,
+    state: RentBillBookUiState,
+    viewModel: RentBillBookViewModel,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val tenant = state.tenants.firstOrNull { it.tenantId == tenantId }
+    val activeTcy = state.tenancies.firstOrNull { it.tenantId == tenantId && it.tenancyStatus == "ACTIVE" }
+    val unit = activeTcy?.let { t -> state.units.firstOrNull { it.unitId == t.unitId } }
+    val docs = remember(state.documents, tenantId) {
+        state.documents.filter { it.tenantId == tenantId }
+    }
+
+    var selectedDocType by remember { mutableStateOf("ID_PROOF") }
+    var docToDelete by remember { mutableStateOf<DocumentEntity?>(null) }
+    var docToPreview by remember { mutableStateOf<DocumentEntity?>(null) }
+
+    val docPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val (name, size, mime) = resolveUriMetadata(context, uri)
+            if (size > 10 * 1024 * 1024L) {
+                viewModel.showMessage("File exceeds 10 MB limit.")
+                return@rememberLauncherForActivityResult
+            }
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) {
+            }
+            viewModel.saveDocument(
+                documentType = selectedDocType,
+                fileName = name,
+                uriString = uri.toString(),
+                mimeType = mime,
+                fileSize = size,
+                tenantId = tenantId,
+                unitId = unit?.unitId,
+                propertyId = activeTcy?.propertyId
+            ) { res ->
+                res.onSuccess { viewModel.showMessage("Document attached.") }
+                    .onFailure { viewModel.showMessage(it.message ?: "Could not save document") }
+            }
+        }
+    }
+
+    Scaffold(
+        containerColor = ScreenBackground,
+        topBar = {
+            RbbTopBar(
+                title = stringResource(R.string.tenant_documents_title),
+                onBack = onBack
+            )
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (tenant != null) {
+                item {
+                    RbbCard(containerColor = LightBlueCard) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TenantAvatar(name = tenant.fullName, photoPath = tenant.profilePhotoPath, size = 48)
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text(tenant.fullName, style = MaterialTheme.typography.titleMedium, color = NavyPrimary)
+                                Text(tenant.mobileNumber, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                if (unit != null) {
+                                    Text(unit.unitName, style = MaterialTheme.typography.labelSmall, color = BrandBlue)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Text("Select Document Category", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                Spacer(Modifier.height(6.dp))
+                RbbFilterChipsRow(
+                    options = listOf(
+                        "ID_PROOF" to "ID Proof (Aadhaar/PAN)",
+                        "AGREEMENT" to "Rental Agreement",
+                        "OTHER" to "Other Document"
+                    ),
+                    selectedKey = selectedDocType,
+                    onSelect = { selectedDocType = it }
+                )
+            }
+
+            if (docs.isEmpty()) {
+                item {
+                    RbbEmptyState(
+                        icon = Icons.Filled.Badge,
+                        title = "No Documents Yet",
+                        subtitle = "Upload ID proof, rental agreement, or other tenant papers (PDF, JPG, PNG up to 10 MB)."
+                    )
+                }
+            } else {
+                items(docs, key = { it.documentId }) { doc ->
+                    val label = when (doc.documentType) {
+                        "ID_PROOF" -> "ID Proof"
+                        "AGREEMENT" -> "Rental Agreement"
+                        else -> "Other Document"
+                    }
+                    RbbCard(onClick = { docToPreview = doc }) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(SoftPurpleSurface),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Filled.Description, contentDescription = null, tint = StatusPurple)
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(label, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                Text(doc.fileName, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                Text(
+                                    "${formatFileSize(doc.fileSize)} • ${doc.uploadStatus.replace("_", " ")}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextMuted
+                                )
+                            }
+                            IconButton(
+                                onClick = { docToDelete = doc },
+                                modifier = Modifier.testTag("delete_doc_${doc.documentId}")
+                            ) {
+                                Icon(Icons.Filled.Delete, contentDescription = "Delete document", tint = StatusRed)
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            docPicker.launch(arrayOf("application/pdf", "image/jpeg", "image/png", "image/*"))
+                        }
+                        .testTag("upload_tenant_doc_btn"),
+                    shape = RoundedCornerShape(16.dp),
+                    color = IceBlueSurface,
+                    border = BorderStroke(1.2.dp, BrandBlue.copy(alpha = 0.5f))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(vertical = 22.dp, horizontal = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(Icons.Filled.CloudUpload, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(34.dp))
+                        Spacer(Modifier.height(8.dp))
+                        Text("Add Document", style = MaterialTheme.typography.titleMedium, color = NavyPrimary)
+                        Text("PDF, JPG, PNG (Max 10 MB)", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    }
+                }
+            }
+        }
+    }
+
+    docToDelete?.let { doc ->
+        AlertDialog(
+            onDismissRequest = { docToDelete = null },
+            title = { Text("Delete Document") },
+            text = { Text("Remove ${doc.fileName}? This cannot be undone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.deleteDocument(doc.documentId)
+                    docToDelete = null
+                }) { Text("Delete", color = StatusRed) }
+            },
+            dismissButton = {
+                TextButton(onClick = { docToDelete = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    docToPreview?.let { doc ->
+        AlertDialog(
+            onDismissRequest = { docToPreview = null },
+            title = { Text(doc.fileName) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Type: ${doc.documentType.replace("_", " ")}", style = MaterialTheme.typography.bodyMedium)
+                    Text("Size: ${formatFileSize(doc.fileSize)}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    Text("Status: ${doc.uploadStatus}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    val previewModel = remember(doc.documentId, doc.storagePath) {
+                        AttachmentStorageManager.resolveImageModel(context, doc)
+                    }
+                    if (doc.mimeType.startsWith("image/") && previewModel != null) {
+                        AsyncImage(
+                            model = previewModel,
+                            contentDescription = doc.fileName,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(200.dp)
+                                .clip(RoundedCornerShape(10.dp)),
+                            contentScale = ContentScale.Fit
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { docToPreview = null }) { Text("Close") }
+            }
+        )
+    }
+}
+
+/**
+ * Screen 15: Create / Edit / Reassign Tenancy
+ * Supports creating a new tenancy, editing an existing active tenancy (rent, rate, dates, deposit, notes),
+ * and safely reassigning to another vacant unit with confirmation when financial history exists.
+ */
+@Composable
+fun AddEditTenancyScreen(
+    preselectedTenantId: String?,
+    preselectedUnitId: String?,
+    preselectedPropertyId: String?,
+    tenancyId: String? = null,
+    focusUnitChange: Boolean = false,
+    state: RentBillBookUiState,
+    viewModel: RentBillBookViewModel,
+    onBack: () -> Unit,
+    onSaved: (String) -> Unit
+) {
+    val existingTenancy = remember(tenancyId, state.tenancies) {
+        tenancyId?.let { id -> state.tenancies.firstOrNull { it.tenancyId == id } }
+    }
+    val isEditing = existingTenancy != null
+    val existingLinks = remember(tenancyId, state.bills, state.payments, state.meterReadings, state.deposits) {
+        tenancyId?.let { viewModel.tenancyLinkSummary(it) }
+            ?: com.thecorporatedeveloper.rentbillbook.data.repository.TenancyLinkSummary()
+    }
+    val propsById = remember(state.properties) { state.properties.associateBy { it.propertyId } }
+
+    // Available units: all VACANT units plus the currently assigned unit (if editing) or preselected unit
+    val selectableUnits = remember(state.units, preselectedUnitId, existingTenancy?.unitId) {
+        val currentId = existingTenancy?.unitId ?: preselectedUnitId
+        state.units.filter { it.occupancyStatus == "VACANT" || it.unitId == currentId }
+    }
+    val activeTenantIds = remember(state.tenancies) {
+        state.tenancies.filter { it.tenancyStatus == "ACTIVE" }.map { it.tenantId }.toSet()
+    }
+    val availableTenants = remember(state.tenants, activeTenantIds, preselectedTenantId, existingTenancy?.tenantId) {
+        val lockedTenantId = existingTenancy?.tenantId ?: preselectedTenantId
+        state.tenants.filter { it.tenantId !in activeTenantIds || it.tenantId == lockedTenantId }
+    }
+
+    var selectedUnitId by remember(existingTenancy?.tenancyId, preselectedUnitId, selectableUnits) {
+        mutableStateOf(
+            existingTenancy?.unitId
+                ?: preselectedUnitId
+                ?: selectableUnits.firstOrNull { preselectedPropertyId == null || it.propertyId == preselectedPropertyId }?.unitId
+                ?: selectableUnits.firstOrNull()?.unitId
+                ?: ""
+        )
+    }
+    var selectedTenantId by remember(existingTenancy?.tenancyId, preselectedTenantId, availableTenants) {
+        mutableStateOf(
+            existingTenancy?.tenantId
+                ?: preselectedTenantId
+                ?: availableTenants.firstOrNull()?.tenantId
+                ?: ""
+        )
+    }
+
+    val selectedUnit = selectableUnits.firstOrNull { it.unitId == selectedUnitId }
+    val originalUnit = existingTenancy?.let { t -> state.units.firstOrNull { it.unitId == t.unitId } }
+    val selectedTenant = state.tenants.firstOrNull { it.tenantId == selectedTenantId }
+    val isUnitChanged = isEditing && existingTenancy != null && selectedUnitId.isNotBlank() && selectedUnitId != existingTenancy.unitId
+
+    var moveInDate by remember(existingTenancy?.tenancyId) {
+        mutableStateOf(existingTenancy?.moveInDate ?: DateUtils.todayIso())
+    }
+    var monthlyRentText by remember(existingTenancy?.tenancyId, selectedUnitId) {
+        mutableStateOf(
+            if (isEditing && existingTenancy != null && selectedUnitId == existingTenancy.unitId) {
+                MoneyFormatter.paiseToInputString(existingTenancy.monthlyRentPaise)
+            } else {
+                selectedUnit?.let { MoneyFormatter.paiseToInputString(it.monthlyRentPaise) }
+                    ?: existingTenancy?.let { MoneyFormatter.paiseToInputString(it.monthlyRentPaise) }
+                    ?: ""
+            }
+        )
+    }
+    var electricityRateText by remember(existingTenancy?.tenancyId, selectedUnitId) {
+        mutableStateOf(
+            if (isEditing && existingTenancy != null && selectedUnitId == existingTenancy.unitId) {
+                MoneyFormatter.paiseToInputString(existingTenancy.electricityRatePaise)
+            } else {
+                selectedUnit?.let { MoneyFormatter.paiseToInputString(it.electricityRatePaise) }
+                    ?: existingTenancy?.let { MoneyFormatter.paiseToInputString(it.electricityRatePaise) }
+                    ?: "10"
+            }
+        )
+    }
+    val existingDeposit = remember(existingTenancy?.tenancyId, state.deposits) {
+        existingTenancy?.let { t -> state.deposits.firstOrNull { it.tenancyId == t.tenancyId } }
+    }
+    val wasPreviouslyPaid = isEditing && existingTenancy != null &&
+        (existingTenancy.depositStatus == "PAID" || existingTenancy.depositAmountPaise > 0L)
+    val depositHasRefund = existingDeposit != null &&
+        (existingDeposit.refundAmountPaise > 0L || existingDeposit.status != "ACTIVE")
+
+    var initialMeterText by remember(existingTenancy?.tenancyId) {
+        mutableStateOf(existingTenancy?.initialMeterReading?.toString() ?: "0")
+    }
+    var depositStatus by remember(existingTenancy?.tenancyId) {
+        mutableStateOf(
+            existingTenancy?.let {
+                if (it.depositStatus == "PAID" || it.depositAmountPaise > 0L) "PAID" else "UNPAID"
+            } ?: "UNPAID"
+        )
+    }
+    var depositText by remember(existingTenancy?.tenancyId) {
+        mutableStateOf(
+            existingTenancy?.takeIf { it.depositAmountPaise > 0L }
+                ?.let { MoneyFormatter.paiseToInputString(it.depositAmountPaise) } ?: ""
+        )
+    }
+    var depositDate by remember(existingTenancy?.tenancyId) {
+        mutableStateOf(existingTenancy?.depositReceivedDate ?: DateUtils.todayIso())
+    }
+    var notes by remember(existingTenancy?.tenancyId) {
+        mutableStateOf(existingTenancy?.notes ?: "")
+    }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    var showUnitMenu by remember { mutableStateOf(focusUnitChange) }
+    var showTenantMenu by remember { mutableStateOf(false) }
+    var showQuickTenantDialog by remember { mutableStateOf(false) }
+    var quickTenantError by remember { mutableStateOf<String?>(null) }
+    var showUnitChangeConfirm by remember { mutableStateOf(false) }
+    var showPaidToUnpaidConfirm by remember { mutableStateOf(false) }
+
+    val screenTitle = when {
+        isEditing && focusUnitChange -> "Change Unit / Reassign"
+        isEditing -> stringResource(R.string.title_edit_tenancy)
+        else -> stringResource(R.string.create_tenancy_title)
+    }
+
+    fun executeSave(reassignWithHistoryMode: Boolean = false) {
+        val unit = selectedUnit
+        val tenant = selectedTenant
+        if (unit == null) {
+            errorText = "Please select a vacant unit."
+            return
+        }
+        if (tenant == null) {
+            errorText = "Please select or add a tenant."
+            return
+        }
+        val rentPaise = MoneyFormatter.parseRupeesToPaise(monthlyRentText)
+        val ratePaise = MoneyFormatter.parseRupeesToPaise(electricityRateText)
+        val initialMeter = initialMeterText.trim().toLongOrNull()
+
+        if (rentPaise == null || rentPaise <= 0L) {
+            errorText = "Monthly rent must be greater than zero."
+            return
+        }
+        if (ratePaise == null || ratePaise < 0L) {
+            errorText = "Electricity rate cannot be negative."
+            return
+        }
+        if (initialMeter == null || initialMeter < 0L) {
+            errorText = "Initial meter reading must be 0 or higher."
+            return
+        }
+
+        val effectiveDepPaise: Long
+        val effectiveDepDate: String?
+        if (depositStatus == "PAID") {
+            val parsedDep = MoneyFormatter.parseRupeesToPaise(depositText)
+            if (parsedDep == null || parsedDep <= 0L) {
+                errorText = "Security deposit amount must be greater than ₹0 when marked Paid."
+                return
+            }
+            if (depositDate.isBlank()) {
+                errorText = "Please select the security deposit received date."
+                return
+            }
+            effectiveDepPaise = parsedDep
+            effectiveDepDate = depositDate.trim()
+        } else {
+            if (wasPreviouslyPaid && depositHasRefund) {
+                errorText = "Cannot mark deposit Unpaid because a refund has already been recorded."
+                return
+            }
+            effectiveDepPaise = 0L
+            effectiveDepDate = null
+        }
+
+        if (isEditing && existingTenancy != null) {
+            viewModel.updateTenancy(
+                tenancyId = existingTenancy.tenancyId,
+                newPropertyId = unit.propertyId,
+                newUnitId = unit.unitId,
+                moveInDate = moveInDate.trim(),
+                monthlyRentPaise = rentPaise,
+                electricityRatePaise = ratePaise,
+                initialMeterReading = initialMeter,
+                depositAmountPaise = effectiveDepPaise,
+                depositReceivedDate = effectiveDepDate,
+                notes = notes.trim().ifBlank { null },
+                reassignWithHistoryMode = reassignWithHistoryMode,
+                depositStatus = depositStatus
+            ) { res ->
+                res.onSuccess {
+                    val msg = if (isUnitChanged) {
+                        "Unit changed to ${unit.unitName}. ${originalUnit?.unitName ?: "Previous unit"} is now vacant."
+                    } else {
+                        "Tenancy updated."
+                    }
+                    viewModel.showMessage(msg)
+                    onSaved(tenant.tenantId)
+                }.onFailure { err ->
+                    errorText = err.message ?: "Could not update tenancy"
+                }
+            }
+        } else {
+            viewModel.createTenancy(
+                propertyId = unit.propertyId,
+                unitId = unit.unitId,
+                tenantId = tenant.tenantId,
+                moveInDate = moveInDate.trim(),
+                monthlyRentPaise = rentPaise,
+                electricityRatePaise = ratePaise,
+                initialMeterReading = initialMeter,
+                depositAmountPaise = effectiveDepPaise,
+                depositReceivedDate = effectiveDepDate,
+                notes = notes.trim().ifBlank { null },
+                depositStatus = depositStatus
+            ) { res ->
+                res.onSuccess {
+                    viewModel.showMessage("Tenancy created! ${unit.unitName} is now occupied.")
+                    onSaved(tenant.tenantId)
+                }.onFailure { err ->
+                    errorText = err.message ?: "Could not create tenancy"
+                }
+            }
+        }
+    }
+
+    fun handlePrimarySaveClick() {
+        keyboardController?.hide()
+        focusManager.clearFocus()
+        errorText = null
+        when {
+            isUnitChanged -> showUnitChangeConfirm = true
+            wasPreviouslyPaid && depositStatus == "UNPAID" -> {
+                if (depositHasRefund) {
+                    errorText = "Cannot switch deposit to Unpaid because a refund has already been recorded."
+                } else {
+                    showPaidToUnpaidConfirm = true
+                }
+            }
+            else -> executeSave(reassignWithHistoryMode = false)
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = ScreenBackground,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            topBar = {
+                RbbFormHeaderBanner(
+                    title = screenTitle,
+                    subtitle = stringResource(R.string.subtitle_create_tenancy),
+                    illustrationRes = R.drawable.ill_qa_add_tenancy,
+                    onBack = onBack,
+                    bannerTestTag = "create_tenancy_hero_banner"
+                )
+            },
+            bottomBar = {
+                RbbBottomFormCtaBar {
+                    RbbPrimaryButton(
+                        text = when {
+                            isUnitChanged -> "Review & Change Unit"
+                            isEditing -> "Save Tenancy Changes"
+                            else -> stringResource(R.string.action_save_tenancy)
+                        },
+                        icon = Icons.Filled.CheckCircle,
+                        onClick = { handlePrimarySaveClick() },
+                        testTag = "save_tenancy_btn"
+                    )
+                }
+            }
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // Tenant selector (locked in Edit mode)
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (isEditing) "Tenant" else "Select Tenant *",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TextPrimary
+                        )
+                        if (!isEditing) {
+                            TextButton(
+                                onClick = {
+                                    quickTenantError = null
+                                    showQuickTenantDialog = true
+                                },
+                                modifier = Modifier.testTag("quick_add_tenant_btn")
+                            ) {
+                                Text("+ New Tenant", color = BrandBlue, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    Box {
+                        RbbCard(
+                            containerColor = LightBlueCard,
+                            onClick = if (isEditing) null else ({ showTenantMenu = true }),
+                            modifier = Modifier.testTag("tenancy_select_tenant_card")
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TenantAvatar(
+                                    name = selectedTenant?.fullName ?: "T",
+                                    photoPath = selectedTenant?.profilePhotoPath,
+                                    size = 42
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        selectedTenant?.fullName ?: "Tap to select tenant",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = NavyPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        selectedTenant?.mobileNumber ?: "Or tap '+ New Tenant' above",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                                if (!isEditing) {
+                                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = NavyPrimary)
+                                }
+                            }
+                        }
+                        if (!isEditing) {
+                            DropdownMenu(expanded = showTenantMenu, onDismissRequest = { showTenantMenu = false }) {
+                                availableTenants.forEach { t ->
+                                    DropdownMenuItem(
+                                        text = { Text("${t.fullName} (${t.mobileNumber})") },
+                                        onClick = {
+                                            selectedTenantId = t.tenantId
+                                            errorText = null
+                                            showTenantMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Unit selector (shows current unit + vacant units so double occupancy is impossible)
+                Column {
+                    Text(
+                        if (isEditing) "Property & Unit (Tap to Change / Reassign) *" else "Property & Vacant Unit *",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextPrimary
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Box {
+                        RbbCard(
+                            containerColor = if (isUnitChanged) SoftOrangeSurface else SurfaceWhite,
+                            onClick = { showUnitMenu = true },
+                            modifier = Modifier.testTag("tenancy_select_unit_card")
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (isUnitChanged) SurfaceWhite else IceBlueSurface),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        if (isUnitChanged) Icons.Filled.SwapHoriz else Icons.Filled.Apartment,
+                                        contentDescription = null,
+                                        tint = if (isUnitChanged) StatusOrange else BrandBlue,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    val propName = selectedUnit?.let { propsById[it.propertyId]?.propertyName } ?: ""
+                                    Text(
+                                        selectedUnit?.let { "$propName - ${it.unitName}" } ?: "No vacant units available",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    if (selectedUnit != null) {
+                                        Text(
+                                            if (isEditing && selectedUnit.unitId == existingTenancy?.unitId) {
+                                                "Current assigned unit • Tap to switch to another vacant unit"
+                                            } else {
+                                                "Default Rent: ${MoneyFormatter.formatRupees(selectedUnit.monthlyRentPaise)}"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary
+                                        )
+                                    }
+                                }
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = TextMuted)
+                            }
+                        }
+                        DropdownMenu(expanded = showUnitMenu, onDismissRequest = { showUnitMenu = false }) {
+                            selectableUnits.forEach { u ->
+                                val propName = propsById[u.propertyId]?.propertyName ?: ""
+                                val isCurrent = u.unitId == existingTenancy?.unitId
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (isCurrent) "$propName - ${u.unitName} (Current)" else "$propName - ${u.unitName} (Vacant)"
+                                        )
+                                    },
+                                    onClick = {
+                                        selectedUnitId = u.unitId
+                                        if (!isEditing || u.unitId != existingTenancy?.unitId) {
+                                            monthlyRentText = MoneyFormatter.paiseToInputString(u.monthlyRentPaise)
+                                            electricityRateText = MoneyFormatter.paiseToInputString(u.electricityRatePaise)
+                                        }
+                                        errorText = null
+                                        showUnitMenu = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Reassignment explanation banner when unit is changed
+                if (isUnitChanged && originalUnit != null && selectedUnit != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = SoftOrangeSurface,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Icon(Icons.Filled.Warning, contentDescription = null, tint = StatusOrange, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Unit Change: ${originalUnit.unitName} → ${selectedUnit.unitName}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = StatusOrange,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    if (existingLinks.hasFinancialOrReadingHistory) {
+                                        "This tenancy has ${existingLinks.billCount} bill(s), ${existingLinks.paymentCount} payment(s), and ${existingLinks.readingCount} reading(s). Saving will safely close the old tenancy (preserving all history), mark ${originalUnit.unitName} VACANT, and open a new active tenancy on ${selectedUnit.unitName}."
+                                    } else {
+                                        "No bills or readings exist yet. Saving will reassign directly, marking ${originalUnit.unitName} VACANT and ${selectedUnit.unitName} OCCUPIED."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Move-in Date, Monthly Rent, Electricity Rate & Initial Meter Card
+                val meterLocked = isEditing && existingLinks.hasFinancialOrReadingHistory && !isUnitChanged
+                RbbCard {
+                    Text("Lease Terms & Initial Meter", style = MaterialTheme.typography.titleSmall, color = NavyPrimary, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(12.dp))
+
+                    RbbDatePickerField(
+                        label = "Move-in Date",
+                        isoDate = moveInDate,
+                        onDateSelected = { moveInDate = it; errorText = null },
+                        required = true,
+                        testTag = "tenancy_movein_input"
+                    )
+                    if (isEditing && existingLinks.hasFinancialOrReadingHistory) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Note: Changing the move-in date updates this tenancy record and audit log; previously generated bills are not silently altered.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        RbbAmountField(
+                            label = "Monthly Rent (₹)",
+                            value = monthlyRentText,
+                            onValueChange = { monthlyRentText = it; errorText = null },
+                            required = true,
+                            prefixText = "₹ ",
+                            imeAction = ImeAction.Next,
+                            keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Next) }),
+                            modifier = Modifier.weight(1f),
+                            testTag = "tenancy_rent_input"
+                        )
+                        RbbAmountField(
+                            label = "Rate (₹/Unit)",
+                            value = electricityRateText,
+                            onValueChange = { electricityRateText = it; errorText = null },
+                            required = true,
+                            prefixText = "₹ ",
+                            imeAction = ImeAction.Next,
+                            keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Next) }),
+                            modifier = Modifier.weight(1f),
+                            testTag = "tenancy_rate_input"
+                        )
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+                    RbbIntegerField(
+                        label = "Initial Meter Reading",
+                        value = initialMeterText,
+                        onValueChange = { initialMeterText = it; errorText = null },
+                        required = true,
+                        enabled = !meterLocked,
+                        leadingIcon = Icons.Filled.Speed,
+                        imeAction = ImeAction.Next,
+                        keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Next) }),
+                        testTag = "tenancy_initial_meter_input"
+                    )
+                    if (meterLocked) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Initial meter reading is locked because meter readings or bills already exist for this tenancy.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                }
+
+                // Security Deposit Card
+                RbbCard {
+                    Text(stringResource(R.string.label_deposit_status), style = MaterialTheme.typography.titleSmall, color = NavyPrimary, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(ScreenBackground)
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val paidSelected = depositStatus == "PAID"
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clickable { depositStatus = "PAID"; errorText = null }
+                                .testTag("deposit_status_paid_btn"),
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (paidSelected) StatusGreen else SurfaceWhite,
+                            border = if (paidSelected) null else BorderStroke(1.dp, BorderSubtle)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = stringResource(R.string.deposit_status_paid),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (paidSelected) Color.White else TextPrimary,
+                                    fontWeight = if (paidSelected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                        val unpaidSelected = depositStatus == "UNPAID"
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clickable { depositStatus = "UNPAID"; errorText = null }
+                                .testTag("deposit_status_unpaid_btn"),
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (unpaidSelected) NavyPrimary else SurfaceWhite,
+                            border = if (unpaidSelected) null else BorderStroke(1.dp, BorderSubtle)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = stringResource(R.string.deposit_status_unpaid),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (unpaidSelected) Color.White else TextPrimary,
+                                    fontWeight = if (unpaidSelected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(visible = depositStatus == "PAID") {
+                        Column(
+                            modifier = Modifier.padding(top = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            RbbAmountField(
+                                label = "Security Deposit Amount (₹)",
+                                value = depositText,
+                                onValueChange = { depositText = it; errorText = null },
+                                required = true,
+                                prefixText = "₹ ",
+                                imeAction = ImeAction.Next,
+                                keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Next) }),
+                                testTag = "tenancy_deposit_input"
+                            )
+                            RbbDatePickerField(
+                                label = "Deposit Received Date",
+                                isoDate = depositDate,
+                                onDateSelected = { depositDate = it; errorText = null },
+                                required = true,
+                                testTag = "tenancy_deposit_date_input"
+                            )
+                        }
+                    }
+
+                    if (depositStatus == "UNPAID") {
+                        Spacer(Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = SoftBeige,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Security deposit is marked Unpaid (₹0 recorded, no deposit ledger entry created).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
+                }
+
+                RbbCard {
+                    RbbFormField(
+                        label = "Tenancy Notes (Optional)",
+                        value = notes,
+                        onValueChange = { notes = it },
+                        placeholder = "e.g. Agreement remarks, rent revision note, or unit correction reason",
+                        leadingIcon = Icons.Filled.Description,
+                        imeAction = ImeAction.Done,
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                keyboardController?.hide()
+                                focusManager.clearFocus()
+                            }
+                        ),
+                        singleLine = false,
+                        testTag = "tenancy_notes_input"
+                    )
+                }
+
+                if (errorText != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = SoftRedSurface,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            errorText!!,
+                            color = StatusRed,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+
+        if (showQuickTenantDialog) {
+            QuickAddTenantOverlay(
+                externalError = quickTenantError,
+                onDismiss = {
+                    quickTenantError = null
+                    showQuickTenantDialog = false
+                },
+                onSave = { name, mobile ->
+                    quickTenantError = null
+                    viewModel.saveTenant(null, name, mobile, "INDIVIDUAL", 1, null, null) { res ->
+                        res.onSuccess { created ->
+                            selectedTenantId = created.tenantId
+                            quickTenantError = null
+                            showQuickTenantDialog = false
+                        }.onFailure { err ->
+                            quickTenantError = err.message ?: "Failed to add tenant"
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    if (showPaidToUnpaidConfirm && existingTenancy != null) {
+        AlertDialog(
+            onDismissRequest = { showPaidToUnpaidConfirm = false },
+            title = { Text("Mark Security Deposit Unpaid?") },
+            text = {
+                Text(
+                    "Switching Security Deposit from Paid (${MoneyFormatter.formatRupees(existingTenancy.depositAmountPaise)}) to Unpaid will remove the existing security deposit record for this tenancy and write an audit log entry. Continue?"
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showPaidToUnpaidConfirm = false
+                        executeSave(reassignWithHistoryMode = false)
+                    },
+                    modifier = Modifier.testTag("confirm_deposit_paid_to_unpaid_btn")
+                ) { Text("Mark Unpaid", color = StatusRed, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPaidToUnpaidConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showUnitChangeConfirm && originalUnit != null && selectedUnit != null) {
+        AlertDialog(
+            onDismissRequest = { showUnitChangeConfirm = false },
+            title = { Text("Confirm Unit Change") },
+            text = {
+                Text(
+                    if (existingLinks.hasFinancialOrReadingHistory) {
+                        "Move ${selectedTenant?.fullName ?: "tenant"} from ${originalUnit.unitName} to ${selectedUnit.unitName}?\n\n" +
+                            "Because ${existingLinks.billCount} bill(s) and ${existingLinks.readingCount} reading(s) exist on ${originalUnit.unitName}, RentBillBook will safely close the old tenancy (preserving all financial records), mark ${originalUnit.unitName} as VACANT, and create a new active tenancy on ${selectedUnit.unitName}."
+                    } else {
+                        "Reassign ${selectedTenant?.fullName ?: "tenant"} from ${originalUnit.unitName} to ${selectedUnit.unitName}?\n\n" +
+                            "${originalUnit.unitName} will be marked VACANT and ${selectedUnit.unitName} will be marked OCCUPIED."
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showUnitChangeConfirm = false
+                        executeSave(reassignWithHistoryMode = existingLinks.hasFinancialOrReadingHistory)
+                    }
+                ) {
+                    Text(
+                        if (existingLinks.hasFinancialOrReadingHistory) "Close & Reassign" else "Confirm Change",
+                        color = NavyPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUnitChangeConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun QuickAddTenantOverlay(
+    externalError: String?,
+    onDismiss: () -> Unit,
+    onSave: (String, String) -> Unit
+) {
+    BackHandler { onDismiss() }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    var name by remember { mutableStateOf("") }
+    var mobile by remember { mutableStateOf("") }
+    var localError by remember { mutableStateOf<String?>(null) }
+    val displayError = externalError ?: localError
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.45f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+            .imePadding()
+            .padding(20.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        RbbCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .testTag("quick_add_tenant_overlay")
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text("Quick Add Tenant", style = MaterialTheme.typography.titleMedium, color = NavyPrimary, fontWeight = FontWeight.Bold)
+                    Text("Create a tenant without leaving this form", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                }
+                IconButton(onClick = onDismiss, modifier = Modifier.testTag("quick_tenant_cancel_btn")) {
+                    Icon(Icons.Filled.Close, contentDescription = "Close", tint = TextSecondary)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            RbbFormField(
+                label = "Full Name",
+                value = name,
+                onValueChange = { name = it; localError = null },
+                required = true,
+                placeholder = "Tenant name",
+                imeAction = ImeAction.Next,
+                keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Next) }),
+                testTag = "quick_tenant_name_input"
+            )
+            Spacer(Modifier.height(10.dp))
+            RbbFormField(
+                label = "Mobile Number",
+                value = mobile,
+                onValueChange = { mobile = it; localError = null },
+                required = true,
+                placeholder = "+91 98230 45123",
+                keyboardType = KeyboardType.Phone,
+                imeAction = ImeAction.Done,
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        keyboardController?.hide()
+                        focusManager.clearFocus()
+                    }
+                ),
+                testTag = "quick_tenant_mobile_input"
+            )
+            if (displayError != null) {
+                Spacer(Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = SoftRedSurface,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        displayError,
+                        color = StatusRed,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            RbbPrimaryButton(
+                text = "Add Tenant",
+                onClick = {
+                    keyboardController?.hide()
+                    focusManager.clearFocus()
+                    if (name.isBlank()) {
+                        localError = "Full name is required."
+                        return@RbbPrimaryButton
+                    }
+                    if (mobile.count { it.isDigit() } !in 7..15) {
+                        localError = "Please enter a valid 7 to 15 digit mobile number."
+                        return@RbbPrimaryButton
+                    }
+                    onSave(name.trim(), mobile.trim())
+                },
+                testTag = "quick_tenant_save_btn"
+            )
+        }
+    }
+}
+
+/**
+ * Screen 16: Move-out & Deposit Settlement
+ */
+@Composable
+fun MoveOutScreen(
+    tenancyId: String,
+    state: RentBillBookUiState,
+    viewModel: RentBillBookViewModel,
+    onBack: () -> Unit,
+    onCompleted: () -> Unit
+) {
+    val tenancy = state.tenancies.firstOrNull { it.tenancyId == tenancyId }
+    val tenant = tenancy?.let { t -> state.tenants.firstOrNull { it.tenantId == t.tenantId } }
+    val unit = tenancy?.let { t -> state.units.firstOrNull { it.unitId == t.unitId } }
+    val property = tenancy?.let { t -> state.properties.firstOrNull { it.propertyId == t.propertyId } }
+    val deposit = state.deposits.firstOrNull { it.tenancyId == tenancyId }
+
+    val latestReading = remember(state.meterReadings, tenancy) {
+        tenancy?.let { tcy ->
+            state.meterReadings.filter { it.unitId == tcy.unitId }.maxByOrNull { it.readingDate }?.currentReading
+                ?: tcy.initialMeterReading
+        } ?: 0L
+    }
+
+    var moveOutDate by remember { mutableStateOf(DateUtils.todayIso()) }
+    var finalMeterText by remember(latestReading) { mutableStateOf(latestReading.toString()) }
+    var generateFinalBill by remember { mutableStateOf(true) }
+    var refundAmountText by remember(deposit) {
+        mutableStateOf(MoneyFormatter.paiseToInputString(deposit?.depositAmountPaise ?: 0L))
+    }
+    var refundDate by remember { mutableStateOf(DateUtils.todayIso()) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    Scaffold(
+        containerColor = ScreenBackground,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            RbbTopBar(title = stringResource(R.string.move_out_title), onBack = onBack)
+        }
+    ) { innerPadding ->
+        if (tenancy == null || tenant == null || unit == null) {
+            Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
+                Text("Active tenancy not found.", color = TextSecondary)
+            }
+            return@Scaffold
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            RbbCard(containerColor = LightBlueCard) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TenantAvatar(name = tenant.fullName, photoPath = tenant.profilePhotoPath, size = 48)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(tenant.fullName, style = MaterialTheme.typography.titleMedium, color = NavyPrimary)
+                        Text("${unit.unitName} • ${property?.propertyName ?: ""}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    }
+                    StatusPill(stringResource(R.string.status_active), SoftGreenSurface, StatusGreen)
+                }
+            }
+
+            RbbDatePickerField(
+                label = "Move-out Date",
+                isoDate = moveOutDate,
+                onDateSelected = { moveOutDate = it; errorText = null },
+                required = true,
+                testTag = "moveout_date_input"
+            )
+
+            if (unit.meterApplicable) {
+                RbbIntegerField(
+                    label = "Final Meter Reading (Last: $latestReading)",
+                    value = finalMeterText,
+                    onValueChange = { finalMeterText = it; errorText = null },
+                    required = true,
+                    leadingIcon = Icons.Filled.Bolt,
+                    testTag = "moveout_meter_input"
+                )
+            }
+
+            RbbCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Generate Final Bill", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                        Text("Creates a final rent + electricity bill for move-out", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    }
+                    Switch(checked = generateFinalBill, onCheckedChange = { generateFinalBill = it })
+                }
+            }
+
+            RbbCard(containerColor = SoftBeige) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("Security Deposit", style = MaterialTheme.typography.titleMedium, color = NavyPrimary)
+                        Text(
+                            "Received on: ${DateUtils.formatDisplayDate(deposit?.receivedDate)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                    Text(
+                        MoneyFormatter.formatRupees(deposit?.depositAmountPaise ?: 0L),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = NavyPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                RbbAmountField(
+                    label = "Refund Amount (₹)",
+                    value = refundAmountText,
+                    onValueChange = { refundAmountText = it; errorText = null },
+                    prefixText = "₹ ",
+                    testTag = "moveout_refund_input"
+                )
+                Spacer(Modifier.height(10.dp))
+                RbbDatePickerField(
+                    label = "Refund Date",
+                    isoDate = refundDate,
+                    onDateSelected = { refundDate = it },
+                    testTag = "moveout_refund_date_input"
+                )
+            }
+
+            if (errorText != null) {
+                Text(errorText!!, color = StatusRed, style = MaterialTheme.typography.bodySmall)
+            }
+
+            var isSubmittingMoveOut by remember { mutableStateOf(false) }
+
+            RbbPrimaryButton(
+                text = if (isSubmittingMoveOut) "Completing Move Out..." else "Complete Move Out",
+                enabled = !isSubmittingMoveOut,
+                onClick = {
+                    if (isSubmittingMoveOut) return@RbbPrimaryButton
+                    val finalMeter = if (unit.meterApplicable) finalMeterText.trim().toLongOrNull() else null
+                    if (unit.meterApplicable && (finalMeter == null || finalMeter < latestReading)) {
+                        errorText = "Final meter reading must be at least $latestReading."
+                        return@RbbPrimaryButton
+                    }
+                    val trimmedRefund = refundAmountText.trim()
+                    if (trimmedRefund.startsWith("-")) {
+                        errorText = "Refund amount cannot be negative."
+                        return@RbbPrimaryButton
+                    }
+                    val refundPaise = MoneyFormatter.parseRupeesToPaise(trimmedRefund.ifBlank { "0" })
+                    if (refundPaise == null || refundPaise < 0L) {
+                        errorText = "Please enter a valid non-negative refund amount."
+                        return@RbbPrimaryButton
+                    }
+                    if (deposit != null && refundPaise > deposit.depositAmountPaise) {
+                        errorText = "Refund amount cannot exceed received deposit."
+                        return@RbbPrimaryButton
+                    }
+                    isSubmittingMoveOut = true
+                    viewModel.completeMoveOut(
+                        tenancyId = tenancyId,
+                        moveOutDate = moveOutDate.trim(),
+                        finalMeterReading = finalMeter,
+                        refundAmountPaise = refundPaise,
+                        refundDate = refundDate.trim(),
+                        generateFinalBill = generateFinalBill
+                    ) { res ->
+                        isSubmittingMoveOut = false
+                        res.onSuccess {
+                            viewModel.showMessage("Move-out completed. ${unit.unitName} is now vacant.")
+                            onCompleted()
+                        }.onFailure { err ->
+                            errorText = err.message ?: "Failed to complete move-out"
+                        }
+                    }
+                },
+                testTag = "complete_moveout_btn"
+            )
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+fun TenantAvatar(name: String, photoPath: String?, size: Int = 44) {
+    val context = LocalContext.current
+    val initials = remember(name) {
+        name.trim().split(" ").filter { it.isNotBlank() }.take(2).joinToString("") { it.first().uppercase() }.ifBlank { "T" }
+    }
+    val photoModel = remember(photoPath) { AttachmentStorageManager.resolvePhotoModel(context, photoPath) }
+    if (photoModel != null) {
+        AsyncImage(
+            model = photoModel,
+            contentDescription = name,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(size.dp)
+                .clip(CircleShape)
+                .background(IceBlueSurface)
+        )
+    } else {
+        Box(
+            modifier = Modifier
+                .size(size.dp)
+                .clip(CircleShape)
+                .background(IceBlueSurface),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = initials,
+                style = MaterialTheme.typography.titleMedium,
+                color = NavyPrimary,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+fun resolveUriMetadata(context: Context, uri: Uri): Triple<String, Long, String> {
+    var fileName = "document_${System.currentTimeMillis()}"
+    var fileSize = 0L
+    val mimeType = context.contentResolver.getType(uri) ?: "application/octet-stream"
+    context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) {
+            val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+            if (nameIdx >= 0) fileName = cursor.getString(nameIdx) ?: fileName
+            if (sizeIdx >= 0) fileSize = cursor.getLong(sizeIdx)
+        }
+    }
+    return Triple(fileName, fileSize, mimeType)
+}
+
+fun formatFileSize(bytes: Long): String {
+    if (bytes <= 0L) return "Unknown size"
+    val kb = bytes / 1024.0
+    return if (kb < 1024.0) String.format("%.0f KB", kb) else String.format("%.1f MB", kb / 1024.0)
+}
