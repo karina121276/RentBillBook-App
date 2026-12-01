@@ -210,26 +210,28 @@ class ThemeAppearanceTest {
             }
         }
         composeRule.waitForIdle()
-        assertFalse(latestColors!!.isDark)
-        assertEquals(Color(0xFFF7F9FC), latestColors!!.screenBackground)
-        assertEquals(Color(0xFFFFFFFF), latestColors!!.surfaceWhite)
+        val initialColors = requireNotNull(latestColors)
+        assertFalse(initialColors.isDark)
+        assertEquals(Color(0xFFF7F9FC), initialColors.screenBackground)
+        assertEquals(Color(0xFFFFFFFF), initialColors.surfaceWhite)
 
         composeRule.onNodeWithTag("theme_mode_dark").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            latestColors?.isDark == true
+            latestColors.isDark
         }
-        assertEquals(Color(0xFF0B1220), latestColors!!.screenBackground)
-        assertEquals(Color(0xFF141E30), latestColors!!.surfaceWhite)
-        assertEquals(Color(0xFFF1F5F9), latestColors!!.textPrimary)
+        val darkColors = requireNotNull(latestColors)
+        assertEquals(Color(0xFF0B1220), darkColors.screenBackground)
+        assertEquals(Color(0xFF141E30), darkColors.surfaceWhite)
+        assertEquals(Color(0xFFF1F5F9), darkColors.textPrimary)
 
         val persistedDark = runBlocking { securityManager.preferencesFlow.first() }
         assertEquals(ThemeMode.DARK, persistedDark.themeMode)
 
         composeRule.onNodeWithTag("theme_mode_light").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            latestColors?.isDark == false
+            !latestColors.isDark
         }
-        assertEquals(Color(0xFFF7F9FC), latestColors!!.screenBackground)
+        assertEquals(Color(0xFFF7F9FC), requireNotNull(latestColors).screenBackground)
     }
 
     // 3. System Default following Android system light/dark configuration
@@ -245,25 +247,28 @@ class ThemeAppearanceTest {
             }
             CompositionLocalProvider(LocalConfiguration provides overriddenConfig) {
                 RentBillBookTheme(themeMode = ThemeMode.SYSTEM) {
-                    latestColors = RbbTheme.colors
-                    Surface(color = latestColors!!.screenBackground) {
-                        Text(text = "System Mode Probe", color = latestColors!!.textPrimary)
+                    val colors = RbbTheme.colors
+                    latestColors = colors
+                    Surface(color = colors.screenBackground) {
+                        Text(text = "System Mode Probe", color = colors.textPrimary)
                     }
                 }
             }
         }
         composeRule.waitForIdle()
-        assertFalse(latestColors!!.isDark)
-        assertEquals(Color(0xFFF7F9FC), latestColors!!.screenBackground)
+        val lightSystemColors = requireNotNull(latestColors)
+        assertFalse(lightSystemColors.isDark)
+        assertEquals(Color(0xFFF7F9FC), lightSystemColors.screenBackground)
 
         composeRule.runOnUiThread {
             simulatedNightFlag.value = Configuration.UI_MODE_NIGHT_YES
         }
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            latestColors?.isDark == true
+            latestColors.isDark
         }
-        assertEquals(Color(0xFF0B1220), latestColors!!.screenBackground)
-        assertEquals(Color(0xFF141E30), latestColors!!.surfaceWhite)
+        val darkSystemColors = requireNotNull(latestColors)
+        assertEquals(Color(0xFF0B1220), darkSystemColors.screenBackground)
+        assertEquals(Color(0xFF141E30), darkSystemColors.surfaceWhite)
 
         // Also test selecting System Default on ThemeAppearanceScreen persists ThemeMode.SYSTEM
         runBlocking { securityManager.setThemeMode(ThemeMode.LIGHT) }
@@ -417,14 +422,14 @@ class ThemeAppearanceTest {
         composeRule.onNodeWithText("Secondary").assertIsDisplayed()
 
         // Outer persisted app theme still has RentBillBook Blue until Apply Theme is clicked
-        assertEquals(Color(0xFF142F6E), outerColors!!.rawPrimary)
+        assertEquals(Color(0xFF142F6E), requireNotNull(outerColors).rawPrimary)
 
         // Now tap Apply Theme -> outer app theme updates immediately
         composeRule.onNodeWithTag("apply_theme_button").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            outerColors?.rawPrimary == Color(0xFF5B21B6)
+            outerColors.rawPrimary == Color(0xFF5B21B6)
         }
-        assertEquals(Color(0xFF8B5CF6), outerColors!!.rawSecondary)
+        assertEquals(Color(0xFF8B5CF6), requireNotNull(outerColors).rawSecondary)
     }
 
     // 7. Apply & Reset to Default actions
@@ -457,7 +462,8 @@ class ThemeAppearanceTest {
             }
         }
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            latestColors?.isDark == true && latestColors?.rawPrimary == Color(0xFF047857)
+            val c = latestColors
+            c != null && c.isDark && c.rawPrimary == Color(0xFF047857)
         }
 
         composeRule.onNodeWithTag("reset_theme_button").performScrollTo().performClick()
@@ -469,9 +475,10 @@ class ThemeAppearanceTest {
                 saved.themeSecondaryArgb == ThemeDefaults.DEFAULT_SECONDARY_ARGB &&
                 saved.themePresetId == ThemeDefaults.DEFAULT_PRESET_ID
         }
-        assertFalse(latestColors!!.isDark)
-        assertEquals(Color(0xFF142F6E), latestColors!!.navyPrimary)
-        assertEquals(Color(0xFF2563EB), latestColors!!.brandBlue)
+        val resetColors = requireNotNull(latestColors)
+        assertFalse(resetColors.isDark)
+        assertEquals(Color(0xFF142F6E), resetColors.navyPrimary)
+        assertEquals(Color(0xFF2563EB), resetColors.brandBlue)
     }
 
     // 8. App-wide UI adaptation across Dashboard, Reports, Forms, Navigation Bar, and Dialogs
@@ -560,8 +567,9 @@ class ThemeAppearanceTest {
         }
         composeRule.onNodeWithTag("dashboard_hero_banner").assertIsDisplayed()
         composeRule.onNodeWithTag("collection_summary_card").assertIsDisplayed()
-        assertTrue(renderedColors!!.isDark)
-        assertEquals(Color(0xFF0B1220), renderedColors!!.screenBackground)
+        val darkDashboardColors = requireNotNull(renderedColors)
+        assertTrue(darkDashboardColors.isDark)
+        assertEquals(Color(0xFF0B1220), darkDashboardColors.screenBackground)
 
         // Verify Reports renders cleanly under Dark Emerald theme
         composeRule.runOnUiThread { currentSection.value = "reports" }

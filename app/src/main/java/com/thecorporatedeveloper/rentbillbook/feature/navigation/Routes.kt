@@ -71,6 +71,7 @@ object Routes {
     const val APP_LANGUAGE = "app_language"                     // 42
     const val THEME_APPEARANCE = "theme_appearance"             // 42b
     const val ABOUT = "about_rentbillbook"                      // 43
+    const val AD_DIAGNOSTICS = "ad_diagnostics"                 // Developer-only Ad Diagnostics
 
     // Route builders
     fun propertyDetails(propertyId: String) = "property_details/$propertyId"

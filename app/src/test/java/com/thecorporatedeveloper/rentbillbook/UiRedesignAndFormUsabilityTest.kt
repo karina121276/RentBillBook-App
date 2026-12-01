@@ -401,6 +401,7 @@ class UiRedesignAndFormUsabilityTest {
     }
 
     @Test
+    @Suppress("DEPRECATION")
     fun `MainActivity declares adjustResize softInputMode in AndroidManifest`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val activityInfo = context.packageManager.getActivityInfo(

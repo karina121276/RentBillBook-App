@@ -3,6 +3,8 @@ package com.thecorporatedeveloper.rentbillbook.core.pdf
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
@@ -12,6 +14,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
+import com.thecorporatedeveloper.rentbillbook.R
 import com.thecorporatedeveloper.rentbillbook.core.common.DateUtils
 import com.thecorporatedeveloper.rentbillbook.core.common.MoneyFormatter
 import com.thecorporatedeveloper.rentbillbook.core.database.BillEntity
@@ -56,6 +59,23 @@ class PdfExportService(private val context: Context) {
             exportsDir().listFiles()?.forEach { file ->
                 file.deleteRecursively()
             }
+        }
+    }
+
+    /**
+     * Draws the official RentBillBook brand logo inside a PDF header band preserving its
+     * 1:1 proportions and returns the horizontal text offset to place the brand title next to it.
+     */
+    private fun drawBrandLogo(canvas: Canvas, left: Float, top: Float, size: Float): Float {
+        val bitmap = runCatching {
+            BitmapFactory.decodeResource(context.resources, R.drawable.ic_rentbillbook_brand)
+        }.getOrNull() ?: return 0f
+        return try {
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(bitmap, null, RectF(left, top, left + size, top + size), paint)
+            size + 12f
+        } finally {
+            bitmap.recycle()
         }
     }
 
@@ -188,13 +208,14 @@ class PdfExportService(private val context: Context) {
 
         // Top Navy Header Band (preserves internal billNumber unchanged)
         c.drawRect(0f, 0f, 595f, 96f, navyPaint)
+        val brandOffset = drawBrandLogo(c, left = 32f, top = 24f, size = 48f)
         val whiteTitle = Paint().apply {
             color = Color.WHITE; textSize = 24f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); isAntiAlias = true
         }
         val whiteSub = Paint().apply { color = Color.rgb(220, 232, 255); textSize = 11f; isAntiAlias = true }
-        c.drawText("RentBillBook", 36f, 48f, whiteTitle)
-        c.drawText("Rental Property Management", 36f, 68f, whiteSub)
+        c.drawText("RentBillBook", 36f + brandOffset, 48f, whiteTitle)
+        c.drawText("Rental Property Management", 36f + brandOffset, 68f, whiteSub)
         c.drawText("MONTHLY BILL", 430f, 44f, Paint(whiteTitle).apply { textSize = 16f })
         c.drawText("Bill No: ${bill.billNumber}", 410f, 64f, whiteSub)
         c.drawText("Date: ${DateUtils.formatDisplayDate(bill.billDate)}", 410f, 80f, whiteSub)
@@ -333,12 +354,13 @@ class PdfExportService(private val context: Context) {
         val isPendingSync = payment.syncStatus != "SYNCED" || receipt.status == "PROVISIONAL"
 
         c.drawRect(0f, 0f, 595f, 96f, navyPaint)
+        val receiptLogoOffset = drawBrandLogo(c, left = 32f, top = 24f, size = 48f)
         val whiteTitle = Paint().apply {
             color = Color.WHITE; textSize = 22f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); isAntiAlias = true
         }
-        c.drawText("RentBillBook — Payment Receipt", 36f, 48f, whiteTitle)
-        c.drawText("Receipt No: ${receipt.receiptNumber}", 36f, 72f, Paint().apply { color = Color.rgb(220, 232, 255); textSize = 12f; isAntiAlias = true })
+        c.drawText("RentBillBook — Payment Receipt", 36f + receiptLogoOffset, 48f, whiteTitle)
+        c.drawText("Receipt No: ${receipt.receiptNumber}", 36f + receiptLogoOffset, 72f, Paint().apply { color = Color.rgb(220, 232, 255); textSize = 12f; isAntiAlias = true })
 
         var y = 138f
         if (isPendingSync) {
@@ -499,101 +521,109 @@ class PdfExportService(private val context: Context) {
 
     fun generateMonthlyReportPdf(report: MonthlyCollectionReport, landlordName: String): File {
         val doc = PdfDocument()
-        val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
-        val page = doc.startPage(pageInfo)
-        val c = page.canvas
-        val navyPaint = Paint().apply { color = Color.rgb(20, 47, 110); isAntiAlias = true }
-        val textBold = Paint().apply {
-            color = Color.rgb(15, 30, 66); textSize = 14f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); isAntiAlias = true
-        }
-        val textDark = Paint().apply { color = Color.rgb(15, 30, 66); textSize = 13f; isAntiAlias = true }
+        try {
+            val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
+            val page = doc.startPage(pageInfo)
+            val c = page.canvas
+            val navyPaint = Paint().apply { color = Color.rgb(20, 47, 110); isAntiAlias = true }
+            val textBold = Paint().apply {
+                color = Color.rgb(15, 30, 66); textSize = 14f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); isAntiAlias = true
+            }
+            val textDark = Paint().apply { color = Color.rgb(15, 30, 66); textSize = 13f; isAntiAlias = true }
 
-        c.drawRect(0f, 0f, 595f, 88f, navyPaint)
-        c.drawText("RentBillBook — Monthly Collection Report", 36f, 44f, Paint().apply {
-            color = Color.WHITE; textSize = 20f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); isAntiAlias = true
-        })
-        c.drawText("Month: ${DateUtils.formatMonthLabel(report.yearMonth)}  |  Landlord: $landlordName", 36f, 68f, Paint().apply {
-            color = Color.rgb(220, 232, 255); textSize = 12f; isAntiAlias = true
-        })
+            c.drawRect(0f, 0f, 595f, 88f, navyPaint)
+            val logoOffset = drawBrandLogo(c, left = 32f, top = 20f, size = 44f)
+            c.drawText("RentBillBook — Monthly Collection Report", 36f + logoOffset, 44f, Paint().apply {
+                color = Color.WHITE; textSize = 19f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); isAntiAlias = true
+            })
+            c.drawText("Month: ${DateUtils.formatMonthLabel(report.yearMonth)}  |  Landlord: $landlordName", 36f + logoOffset, 68f, Paint().apply {
+                color = Color.rgb(220, 232, 255); textSize = 12f; isAntiAlias = true
+            })
 
-        var y = 136f
-        val lines = listOf(
-            "Rent Collected" to MoneyFormatter.formatRupees(report.rentCollectedPaise),
-            "Electricity Collected" to MoneyFormatter.formatRupees(report.electricityCollectedPaise),
-            "Total Collection" to MoneyFormatter.formatRupees(report.totalCollectedPaise),
-            "Outstanding Balance" to MoneyFormatter.formatRupees(report.outstandingPaise),
-            "Total Units" to report.totalUnits.toString(),
-            "Occupied Units" to report.occupiedUnits.toString()
-        )
-        lines.forEach { (k, v) ->
-            c.drawText(k, 48f, y, textDark)
-            c.drawText(v, 360f, y, textBold)
-            y += 32f
-        }
-        y += 16f
-        c.drawText("Payment Method Breakdown", 48f, y, textBold)
-        y += 28f
-        report.paymentMethodBreakdown.forEach { (method, amt) ->
-            c.drawText(method, 48f, y, textDark)
-            c.drawText(MoneyFormatter.formatRupees(amt), 360f, y, textDark)
-            y += 26f
-        }
+            var y = 136f
+            val lines = listOf(
+                "Rent Collected" to MoneyFormatter.formatRupees(report.rentCollectedPaise),
+                "Electricity Collected" to MoneyFormatter.formatRupees(report.electricityCollectedPaise),
+                "Total Collection" to MoneyFormatter.formatRupees(report.totalCollectedPaise),
+                "Outstanding Balance" to MoneyFormatter.formatRupees(report.outstandingPaise),
+                "Total Units" to report.totalUnits.toString(),
+                "Occupied Units" to report.occupiedUnits.toString()
+            )
+            lines.forEach { (k, v) ->
+                c.drawText(k, 48f, y, textDark)
+                c.drawText(v, 360f, y, textBold)
+                y += 32f
+            }
+            y += 16f
+            c.drawText("Payment Method Breakdown", 48f, y, textBold)
+            y += 28f
+            report.paymentMethodBreakdown.forEach { (method, amt) ->
+                c.drawText(method, 48f, y, textDark)
+                c.drawText(MoneyFormatter.formatRupees(amt), 360f, y, textDark)
+                y += 26f
+            }
 
-        doc.finishPage(page)
-        val outFile = File(exportsDir(), "Monthly_Report_${report.yearMonth}.pdf")
-        FileOutputStream(outFile).use { doc.writeTo(it) }
-        doc.close()
-        return outFile
+            doc.finishPage(page)
+            val outFile = File(exportsDir(), "Monthly_Report_${report.yearMonth}.pdf")
+            FileOutputStream(outFile).use { doc.writeTo(it) }
+            return outFile
+        } finally {
+            doc.close()
+        }
     }
 
     fun generateYearlyReportPdf(report: YearlyCollectionReport, landlordName: String): File {
         val doc = PdfDocument()
-        val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
-        val page = doc.startPage(pageInfo)
-        val c = page.canvas
-        val navyPaint = Paint().apply { color = Color.rgb(20, 47, 110); isAntiAlias = true }
-        val textBold = Paint().apply {
-            color = Color.rgb(15, 30, 66); textSize = 13f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); isAntiAlias = true
+        try {
+            val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
+            val page = doc.startPage(pageInfo)
+            val c = page.canvas
+            val navyPaint = Paint().apply { color = Color.rgb(20, 47, 110); isAntiAlias = true }
+            val textBold = Paint().apply {
+                color = Color.rgb(15, 30, 66); textSize = 13f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); isAntiAlias = true
+            }
+            val textDark = Paint().apply { color = Color.rgb(15, 30, 66); textSize = 12f; isAntiAlias = true }
+
+            c.drawRect(0f, 0f, 595f, 88f, navyPaint)
+            val logoOffset = drawBrandLogo(c, left = 32f, top = 20f, size = 44f)
+            c.drawText("RentBillBook — Yearly Collection Report (${report.year})", 36f + logoOffset, 44f, Paint().apply {
+                color = Color.WHITE; textSize = 17.5f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); isAntiAlias = true
+            })
+            c.drawText("Landlord: $landlordName", 36f + logoOffset, 68f, Paint().apply {
+                color = Color.rgb(220, 232, 255); textSize = 12f; isAntiAlias = true
+            })
+
+            var y = 130f
+            c.drawText("Month", 48f, y, textBold)
+            c.drawText("Rent", 180f, y, textBold)
+            c.drawText("Electricity", 320f, y, textBold)
+            c.drawText("Total", 460f, y, textBold)
+            y += 28f
+
+            report.buckets.forEach { b ->
+                c.drawText(b.monthLabel, 48f, y, textDark)
+                c.drawText(MoneyFormatter.formatRupees(b.rentPaise), 180f, y, textDark)
+                c.drawText(MoneyFormatter.formatRupees(b.electricityPaise), 320f, y, textDark)
+                c.drawText(MoneyFormatter.formatRupees(b.totalPaise), 460f, y, textBold)
+                y += 24f
+            }
+            y += 20f
+            c.drawText("TOTAL (${report.year})", 48f, y, textBold)
+            c.drawText(MoneyFormatter.formatRupees(report.totalRentPaise), 180f, y, textBold)
+            c.drawText(MoneyFormatter.formatRupees(report.totalElectricityPaise), 320f, y, textBold)
+            c.drawText(MoneyFormatter.formatRupees(report.totalCollectionPaise), 460f, y, textBold)
+
+            doc.finishPage(page)
+            val outFile = File(exportsDir(), "Yearly_Report_${report.year}.pdf")
+            FileOutputStream(outFile).use { doc.writeTo(it) }
+            return outFile
+        } finally {
+            doc.close()
         }
-        val textDark = Paint().apply { color = Color.rgb(15, 30, 66); textSize = 12f; isAntiAlias = true }
-
-        c.drawRect(0f, 0f, 595f, 88f, navyPaint)
-        c.drawText("RentBillBook — Yearly Collection Report (${report.year})", 36f, 44f, Paint().apply {
-            color = Color.WHITE; textSize = 18f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); isAntiAlias = true
-        })
-        c.drawText("Landlord: $landlordName", 36f, 68f, Paint().apply {
-            color = Color.rgb(220, 232, 255); textSize = 12f; isAntiAlias = true
-        })
-
-        var y = 130f
-        c.drawText("Month", 48f, y, textBold)
-        c.drawText("Rent", 180f, y, textBold)
-        c.drawText("Electricity", 320f, y, textBold)
-        c.drawText("Total", 460f, y, textBold)
-        y += 28f
-
-        report.buckets.forEach { b ->
-            c.drawText(b.monthLabel, 48f, y, textDark)
-            c.drawText(MoneyFormatter.formatRupees(b.rentPaise), 180f, y, textDark)
-            c.drawText(MoneyFormatter.formatRupees(b.electricityPaise), 320f, y, textDark)
-            c.drawText(MoneyFormatter.formatRupees(b.totalPaise), 460f, y, textBold)
-            y += 24f
-        }
-        y += 20f
-        c.drawText("TOTAL (${report.year})", 48f, y, textBold)
-        c.drawText(MoneyFormatter.formatRupees(report.totalRentPaise), 180f, y, textBold)
-        c.drawText(MoneyFormatter.formatRupees(report.totalElectricityPaise), 320f, y, textBold)
-        c.drawText(MoneyFormatter.formatRupees(report.totalCollectionPaise), 460f, y, textBold)
-
-        doc.finishPage(page)
-        val outFile = File(exportsDir(), "Yearly_Report_${report.year}.pdf")
-        FileOutputStream(outFile).use { doc.writeTo(it) }
-        doc.close()
-        return outFile
     }
 
     /**
@@ -626,10 +656,11 @@ class PdfExportService(private val context: Context) {
 
         // Top Branding Bar
         c.drawRect(0f, 0f, 595f, 102f, navyPaint)
-        c.drawText("RentBillBook — Financial Report", 36f, 44f, whiteTitle)
+        val reportLogoOffset = drawBrandLogo(c, left = 32f, top = 26f, size = 48f)
+        c.drawText("RentBillBook — Financial Report", 36f + reportLogoOffset, 44f, whiteTitle)
         c.drawText(
             "Landlord: ${landlordName.ifBlank { "Property Owner" }}   |   Generated: ${DateUtils.formatDisplayDate(DateUtils.todayIso())}",
-            36f,
+            36f + reportLogoOffset,
             70f,
             whiteSub
         )

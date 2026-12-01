@@ -289,8 +289,8 @@
     <string name="settings_reports_title">Reports &amp; Analytics</string>
     <string name="settings_reports_subtitle">Monthly, yearly, tenant &amp; unit financial reports</string>
     <string name="title_about_rentbillbook">About RentBillBook</string>
-    <string name="about_card_subtitle">Version %1$s • Free, Ad-Free Landlord Ledger</string>
-    <string name="about_description">RentBillBook is a free, ad-free native Android rental property management app built for landlords to manage buildings, rooms, tenants, electricity meters, monthly bills, payments, receipts, security deposits, and financial reports offline and online.</string>
+    <string name="about_card_subtitle">Version %1$s • Free Landlord Ledger</string>
+    <string name="about_description">RentBillBook is a free native Android rental property management app built for landlords to manage buildings, rooms, tenants, electricity meters, monthly bills, payments, receipts, security deposits, and financial reports offline and online.</string>
     <string name="about_version_badge">Version %1$s</string>
     <string name="danger_zone_title">Danger Zone</string>
     <string name="danger_zone_subtitle">Permanently wipe properties, tenants, readings, bills &amp; payments.</string>

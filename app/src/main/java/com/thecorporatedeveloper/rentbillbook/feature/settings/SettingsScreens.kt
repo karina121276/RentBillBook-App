@@ -1,5 +1,6 @@
 package com.thecorporatedeveloper.rentbillbook.feature.settings
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -53,6 +55,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -63,6 +66,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -75,6 +79,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.thecorporatedeveloper.rentbillbook.BuildConfig
 import com.thecorporatedeveloper.rentbillbook.R
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RentBillBookLogo
 import com.thecorporatedeveloper.rentbillbook.core.security.PinSecurityManager
 import com.thecorporatedeveloper.rentbillbook.feature.main.RentBillBookUiState
 import com.thecorporatedeveloper.rentbillbook.feature.main.RentBillBookViewModel
@@ -218,14 +223,7 @@ fun SettingsScreen(
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_rentbillbook_brand),
-                            contentDescription = stringResource(R.string.app_name),
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(54.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                        )
+                        RentBillBookLogo(size = 56.dp)
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -701,11 +699,16 @@ private fun SettingsNavCard(
 /**
  * Screen 43: Dedicated About RentBillBook screen matching the reference design.
  * Displays the actual BuildConfig.VERSION_NAME rather than a hardcoded string.
+ * Includes a hidden developer-only 7-tap gesture on the version badge to open Ad Diagnostics.
  */
 @Composable
 fun AboutRentBillBookScreen(
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenAdDiagnostics: (() -> Unit)? = null
 ) {
+    var versionTapCount by remember { mutableIntStateOf(0) }
+    val context = LocalContext.current
+
     SettingsBackdropBox {
         Column(
             modifier = Modifier
@@ -732,14 +735,7 @@ fun AboutRentBillBookScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.ic_rentbillbook_brand),
-                        contentDescription = stringResource(R.string.app_name),
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                    )
+                    RentBillBookLogo(size = 58.dp)
                     Spacer(Modifier.width(14.dp))
                     Column {
                         Text(
@@ -782,6 +778,19 @@ fun AboutRentBillBookScreen(
                     border = BorderStroke(1.dp, SettingsBlueBorder),
                     modifier = Modifier
                         .semantics(mergeDescendants = true) {}
+                        .clickable(enabled = onOpenAdDiagnostics != null) {
+                            versionTapCount += 1
+                            if (versionTapCount >= 7) {
+                                versionTapCount = 0
+                                onOpenAdDiagnostics?.invoke()
+                            } else if (versionTapCount >= 4) {
+                                Toast.makeText(
+                                    context,
+                                    "${7 - versionTapCount} more taps for Ad Diagnostics",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
                         .testTag("about_version_badge")
                 ) {
                     Text(
@@ -791,6 +800,18 @@ fun AboutRentBillBookScreen(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
                     )
+                }
+
+                if (BuildConfig.DEBUG && onOpenAdDiagnostics != null) {
+                    Spacer(Modifier.height(16.dp))
+                    OutlinedButton(
+                        onClick = onOpenAdDiagnostics,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("about_debug_ad_diagnostics_btn")
+                    ) {
+                        Text("Ad Diagnostics (Debug)")
+                    }
                 }
             }
         }

@@ -27,6 +27,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import com.thecorporatedeveloper.rentbillbook.ads.AdsterraOffersSection
+import com.thecorporatedeveloper.rentbillbook.ads.AdsterraPlacementIds
+import com.thecorporatedeveloper.rentbillbook.ads.InMobiAdConfig
+import com.thecorporatedeveloper.rentbillbook.ads.InMobiNativeAd
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbErrorState
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.ShimmerListScreen
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
@@ -137,6 +143,27 @@ fun PropertyListScreen(
             }
         )
 
+        when {
+            state.isInitialLoading -> {
+                ShimmerListScreen(
+                    modifier = Modifier.weight(1f),
+                    testTag = "shimmer_properties"
+                )
+            }
+            state.loadError != null -> {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    RbbErrorState(
+                        message = state.loadError,
+                        testTag = "error_properties"
+                    )
+                }
+            }
+            else -> {
         LazyColumn(
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
@@ -266,6 +293,19 @@ fun PropertyListScreen(
                         }
                     }
                 }
+            }
+
+            item(key = "ad_native_properties") {
+                InMobiNativeAd(
+                    placementId = InMobiAdConfig.NATIVE_PLACEMENT_ID,
+                    screenTag = "properties"
+                )
+            }
+
+            item(key = "ad_offers_properties") {
+                AdsterraOffersSection(placementId = AdsterraPlacementIds.PROPERTIES_OFFERS)
+            }
+        }
             }
         }
 

@@ -31,6 +31,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -48,7 +49,6 @@ import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -116,6 +116,7 @@ import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbMenuRow
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbOutlinedButton
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbPrimaryButton
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbTopBar
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RentBillBookLogo
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.StatusPill
 import com.thecorporatedeveloper.rentbillbook.core.pdf.PdfExportService
 import com.thecorporatedeveloper.rentbillbook.domain.model.PaymentMethod
@@ -535,8 +536,8 @@ fun RecordPaymentScreen(
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.weight(1f)
                         )
-                        if (!parsed?.detectedApp.isNullOrBlank()) {
-                            StatusPill(parsed!!.detectedApp!!, SoftGreenSurface, StatusGreen)
+                        parsed?.detectedApp?.takeIf { it.isNotBlank() }?.let { appName ->
+                            StatusPill(appName, SoftGreenSurface, StatusGreen)
                         }
                     }
                     Spacer(Modifier.height(4.dp))
@@ -1193,7 +1194,7 @@ fun PaymentDetailsScreen(
                             onClick = { showReverseDialog = true },
                             modifier = Modifier.testTag("reverse_payment_btn")
                         ) {
-                            Icon(Icons.Filled.Undo, contentDescription = "Reverse payment", tint = StatusRed)
+                            Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Reverse payment", tint = StatusRed)
                         }
                     }
                 }
@@ -1436,13 +1437,7 @@ fun PaymentReceiptScreen(
             ) {
                 Column(modifier = Modifier.padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_rentbillbook_brand),
-                            contentDescription = stringResource(R.string.app_name),
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                        )
+                        RentBillBookLogo(size = 40.dp)
                         Spacer(Modifier.width(8.dp))
                         Column {
                             Text("RentBillBook", style = MaterialTheme.typography.titleMedium, color = NavyPrimary, fontWeight = FontWeight.Bold)

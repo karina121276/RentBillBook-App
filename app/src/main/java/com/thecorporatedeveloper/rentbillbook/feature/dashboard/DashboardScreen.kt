@@ -23,6 +23,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.thecorporatedeveloper.rentbillbook.ads.AdsterraOffersSection
+import com.thecorporatedeveloper.rentbillbook.ads.AdsterraPlacementIds
+import com.thecorporatedeveloper.rentbillbook.ads.InMobiAdConfig
+import com.thecorporatedeveloper.rentbillbook.ads.InMobiNativeAd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -59,6 +63,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbErrorState
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.ShimmerDashboard
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -406,6 +412,30 @@ fun DashboardScreen(
             )
         }
     ) { innerPadding ->
+        when {
+            state.isInitialLoading -> {
+                ShimmerDashboard(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(ScreenBackground)
+                        .padding(innerPadding)
+                )
+            }
+            state.loadError != null -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(ScreenBackground)
+                        .padding(innerPadding),
+                    contentAlignment = Alignment.Center
+                ) {
+                    RbbErrorState(
+                        message = state.loadError,
+                        testTag = "error_dashboard"
+                    )
+                }
+            }
+            else -> {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -644,6 +674,23 @@ fun DashboardScreen(
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
                 }
+            }
+
+            item(key = "ad_native_home") {
+                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    InMobiNativeAd(
+                        placementId = InMobiAdConfig.NATIVE_PLACEMENT_ID,
+                        screenTag = "home"
+                    )
+                }
+            }
+
+            item(key = "ad_offers_home") {
+                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    AdsterraOffersSection(placementId = AdsterraPlacementIds.HOME_OFFERS)
+                }
+            }
+        }
             }
         }
     }

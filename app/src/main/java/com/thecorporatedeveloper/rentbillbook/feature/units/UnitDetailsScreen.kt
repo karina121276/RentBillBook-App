@@ -21,6 +21,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.thecorporatedeveloper.rentbillbook.ads.AdsterraOffersSection
+import com.thecorporatedeveloper.rentbillbook.ads.AdsterraPlacementIds
+import com.thecorporatedeveloper.rentbillbook.ads.InMobiAdConfig
+import com.thecorporatedeveloper.rentbillbook.ads.InMobiNativeAd
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbErrorState
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.ShimmerDetailScreen
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -137,6 +143,37 @@ fun UnitDetailsScreen(
         )
     )
 
+    if (state.isInitialLoading && unit == null) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(backdropBrush)
+                .testTag("screen_unit_details")
+        ) {
+            RbbTopBar(title = stringResource(R.string.title_unit_details), onBack = onBack)
+            ShimmerDetailScreen(testTag = "shimmer_room_details")
+        }
+        return
+    }
+
+    if (state.loadError != null && unit == null) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(backdropBrush)
+                .testTag("screen_unit_details")
+        ) {
+            RbbTopBar(title = stringResource(R.string.title_unit_details), onBack = onBack)
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                RbbErrorState(
+                    message = state.loadError,
+                    testTag = "error_room_details"
+                )
+            }
+        }
+        return
+    }
+
     if (unit == null) {
         Column(
             modifier = Modifier
@@ -203,9 +240,9 @@ fun UnitDetailsScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (!property?.propertyName.isNullOrBlank()) {
+                        property?.propertyName?.takeIf { it.isNotBlank() }?.let { propName ->
                             Text(
-                                text = property!!.propertyName,
+                                text = propName,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary,
                                 maxLines = 1,
@@ -652,6 +689,21 @@ fun UnitDetailsScreen(
                         )
                     }
                 }
+            }
+        }
+
+        item(key = "ad_native_room_details") {
+            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                InMobiNativeAd(
+                    placementId = InMobiAdConfig.NATIVE_PLACEMENT_ID,
+                    screenTag = "room_details"
+                )
+            }
+        }
+
+        item(key = "ad_offers_room_details") {
+            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                AdsterraOffersSection(placementId = AdsterraPlacementIds.ROOM_DETAILS_OFFERS)
             }
         }
     }

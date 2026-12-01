@@ -1,5 +1,9 @@
 package com.thecorporatedeveloper.rentbillbook.core.designsystem
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -91,6 +95,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.annotation.DrawableRes
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -106,6 +111,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.thecorporatedeveloper.rentbillbook.R
@@ -131,6 +137,25 @@ import com.thecorporatedeveloper.rentbillbook.ui.theme.TextPrimary
 import com.thecorporatedeveloper.rentbillbook.ui.theme.TextSecondary
 import com.thecorporatedeveloper.rentbillbook.ui.theme.ThemeColorMath
 
+/**
+ * Central reusable official RentBillBook logo composable.
+ * Renders the text-free RentBillBook emblem preserving its exact original
+ * proportions and colours with [ContentScale.Fit] (never stretched or cropped).
+ */
+@Composable
+fun RentBillBookLogo(
+    size: Dp,
+    modifier: Modifier = Modifier,
+    contentDescription: String? = stringResource(R.string.app_name)
+) {
+    Image(
+        painter = painterResource(id = R.drawable.ic_rentbillbook_brand),
+        contentDescription = contentDescription,
+        contentScale = ContentScale.Fit,
+        modifier = modifier.size(size)
+    )
+}
+
 @Composable
 fun RentBillBookBrandMark(
     modifier: Modifier = Modifier,
@@ -141,14 +166,7 @@ fun RentBillBookBrandMark(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.ic_rentbillbook_brand),
-            contentDescription = stringResource(R.string.app_name),
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(iconSize.dp)
-                .clip(RoundedCornerShape(10.dp))
-        )
+        RentBillBookLogo(size = iconSize.dp)
         Spacer(Modifier.width(10.dp))
         Column {
             if (darkModeText) {
@@ -514,6 +532,16 @@ fun RbbBottomNavigationBar(
             ) {
                 items.forEach { (route, label, icons) ->
                     val selected = currentTab == route
+                    val iconScale by animateFloatAsState(
+                        targetValue = if (selected) 1.08f else 1.0f,
+                        animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+                        label = "nav_icon_scale_$route"
+                    )
+                    val contentTint by animateColorAsState(
+                        targetValue = if (selected) NavyPrimary else TextSecondary,
+                        animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+                        label = "nav_tint_$route"
+                    )
                     NavigationBarItem(
                         selected = selected,
                         onClick = { onSelectTab(route) },
@@ -523,7 +551,10 @@ fun RbbBottomNavigationBar(
                             Icon(
                                 imageVector = if (selected) icons.first else icons.second,
                                 contentDescription = label,
-                                modifier = Modifier.size(22.dp)
+                                tint = contentTint,
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .scale(iconScale)
                             )
                         },
                         label = {
@@ -531,6 +562,7 @@ fun RbbBottomNavigationBar(
                                 text = label,
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = contentTint,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis

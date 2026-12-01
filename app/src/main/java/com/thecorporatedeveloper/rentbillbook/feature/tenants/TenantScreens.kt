@@ -42,6 +42,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
+import com.thecorporatedeveloper.rentbillbook.ads.AdsterraOffersSection
+import com.thecorporatedeveloper.rentbillbook.ads.AdsterraPlacementIds
+import com.thecorporatedeveloper.rentbillbook.ads.InMobiAdConfig
+import com.thecorporatedeveloper.rentbillbook.ads.InMobiNativeAd
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbErrorState
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.ShimmerDetailScreen
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.ShimmerListScreen
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
@@ -124,6 +131,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.thecorporatedeveloper.rentbillbook.R
 import com.thecorporatedeveloper.rentbillbook.core.common.AttachmentStorageManager
@@ -289,6 +297,28 @@ fun TenantListScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
+            when {
+                state.isInitialLoading -> {
+                    ShimmerListScreen(
+                        modifier = Modifier.weight(1f),
+                        showHeroPlaceholder = onBack == null,
+                        testTag = "shimmer_tenants"
+                    )
+                }
+                state.loadError != null -> {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        RbbErrorState(
+                            message = state.loadError,
+                            testTag = "error_tenants"
+                        )
+                    }
+                }
+                else -> {
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
@@ -441,6 +471,19 @@ fun TenantListScreen(
                             }
                         }
                     }
+                }
+
+                item(key = "ad_native_tenants") {
+                    InMobiNativeAd(
+                        placementId = InMobiAdConfig.NATIVE_PLACEMENT_ID,
+                        screenTag = "tenants"
+                    )
+                }
+
+                item(key = "ad_offers_tenants") {
+                    AdsterraOffersSection(placementId = AdsterraPlacementIds.TENANTS_OFFERS)
+                }
+            }
                 }
             }
 
@@ -651,7 +694,7 @@ fun TenantDetailsScreen(
                             testTag = "tenant_payments_record_btn"
                         )
                     }
-                    2 -> if (canRecordReading && activeTenancy != null) {
+                    2 -> if (canRecordReading) {
                         RbbBottomFormCtaBar {
                             RbbPrimaryButton(
                                 text = stringResource(R.string.record_reading_title),
@@ -676,6 +719,31 @@ fun TenantDetailsScreen(
             }
         }
     ) { innerPadding ->
+        if (state.isInitialLoading && tenant == null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                ShimmerDetailScreen(testTag = "shimmer_tenant_details")
+            }
+            return@Scaffold
+        }
+        if (state.loadError != null && tenant == null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentAlignment = Alignment.Center
+            ) {
+                RbbErrorState(
+                    message = state.loadError,
+                    onRetry = { viewModel.retryDataLoad() },
+                    testTag = "error_tenant_details"
+                )
+            }
+            return@Scaffold
+        }
         if (tenant == null) {
             Box(
                 modifier = Modifier
@@ -1050,7 +1118,7 @@ fun TenantDetailsScreen(
                                         val isDepPaid = !isDepRefunded &&
                                             (activeTenancy.depositStatus == "PAID" || activeTenancy.depositAmountPaise > 0L)
                                         val depositValueText = when {
-                                            isDepRefunded && primaryDeposit != null -> "Refunded (${MoneyFormatter.formatRupees(primaryDeposit.depositAmountPaise)})"
+                                            isDepRefunded -> "Refunded (${MoneyFormatter.formatRupees(primaryDeposit.depositAmountPaise)})"
                                             isDepPaid -> "Paid (${MoneyFormatter.formatRupees(activeTenancy.depositAmountPaise)})"
                                             else -> "Unpaid"
                                         }
@@ -1292,14 +1360,20 @@ fun TenantDetailsScreen(
                         onOpenReadingDetails = onOpenReadingDetails,
                         onRecordReading = onRecordReading
                     )
-                    3 -> TenantDocumentsTabContent(
-                        allDocs = tenantDocs,
-                        selectedCategory = selectedDocCategory,
-                        onSelectCategory = { selectedDocCategory = it },
-                        onPreviewDoc = { docToPreview = it },
-                        onDeleteDoc = { docToDelete = it },
-                        onOpenAddDocDialog = { showAddDocDialog = true }
-                    )
+                    3 -> {
+                        val attachmentErrors by viewModel.attachmentErrors.collectAsStateWithLifecycle()
+                        TenantDocumentsTabContent(
+                            allDocs = tenantDocs,
+                            selectedCategory = selectedDocCategory,
+                            onSelectCategory = { selectedDocCategory = it },
+                            onPreviewDoc = { docToPreview = it },
+                            onDeleteDoc = { docToDelete = it },
+                            onOpenAddDocDialog = { showAddDocDialog = true },
+                            attachmentErrors = attachmentErrors,
+                            isSyncing = state.isSyncing,
+                            onRetryDoc = { doc -> viewModel.retrySingleDocumentUpload(doc.documentId) }
+                        )
+                    }
                     else -> TenantDepositTabContent(
                         primaryDeposit = primaryDeposit,
                         pastDeposits = pastDeposits,
@@ -1311,6 +1385,19 @@ fun TenantDetailsScreen(
                         onOpenDepositHistory = onOpenDeposit
                     )
                 }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                InMobiNativeAd(
+                    placementId = InMobiAdConfig.NATIVE_PLACEMENT_ID,
+                    screenTag = "tenant_details"
+                )
+                AdsterraOffersSection(placementId = AdsterraPlacementIds.TENANT_DETAILS_OFFERS)
             }
         }
     }
@@ -2326,14 +2413,14 @@ fun AddEditTenancyScreen(
     val selectedUnit = selectableUnits.firstOrNull { it.unitId == selectedUnitId }
     val originalUnit = existingTenancy?.let { t -> state.units.firstOrNull { it.unitId == t.unitId } }
     val selectedTenant = state.tenants.firstOrNull { it.tenantId == selectedTenantId }
-    val isUnitChanged = isEditing && existingTenancy != null && selectedUnitId.isNotBlank() && selectedUnitId != existingTenancy.unitId
+    val isUnitChanged = isEditing && selectedUnitId.isNotBlank() && selectedUnitId != existingTenancy.unitId
 
     var moveInDate by remember(existingTenancy?.tenancyId) {
         mutableStateOf(existingTenancy?.moveInDate ?: DateUtils.todayIso())
     }
     var monthlyRentText by remember(existingTenancy?.tenancyId, selectedUnitId) {
         mutableStateOf(
-            if (isEditing && existingTenancy != null && selectedUnitId == existingTenancy.unitId) {
+            if (isEditing && selectedUnitId == existingTenancy.unitId) {
                 MoneyFormatter.paiseToInputString(existingTenancy.monthlyRentPaise)
             } else {
                 selectedUnit?.let { MoneyFormatter.paiseToInputString(it.monthlyRentPaise) }
@@ -2344,7 +2431,7 @@ fun AddEditTenancyScreen(
     }
     var electricityRateText by remember(existingTenancy?.tenancyId, selectedUnitId) {
         mutableStateOf(
-            if (isEditing && existingTenancy != null && selectedUnitId == existingTenancy.unitId) {
+            if (isEditing && selectedUnitId == existingTenancy.unitId) {
                 MoneyFormatter.paiseToInputString(existingTenancy.electricityRatePaise)
             } else {
                 selectedUnit?.let { MoneyFormatter.paiseToInputString(it.electricityRatePaise) }
@@ -2356,7 +2443,7 @@ fun AddEditTenancyScreen(
     val existingDeposit = remember(existingTenancy?.tenancyId, state.deposits) {
         existingTenancy?.let { t -> state.deposits.firstOrNull { it.tenancyId == t.tenancyId } }
     }
-    val wasPreviouslyPaid = isEditing && existingTenancy != null &&
+    val wasPreviouslyPaid = isEditing &&
         (existingTenancy.depositStatus == "PAID" || existingTenancy.depositAmountPaise > 0L)
     val depositHasRefund = existingDeposit != null &&
         (existingDeposit.refundAmountPaise > 0L || existingDeposit.status != "ACTIVE")
@@ -2452,7 +2539,7 @@ fun AddEditTenancyScreen(
             effectiveDepDate = null
         }
 
-        if (isEditing && existingTenancy != null) {
+        if (isEditing) {
             viewModel.updateTenancy(
                 tenancyId = existingTenancy.tenancyId,
                 newPropertyId = unit.propertyId,
@@ -2668,7 +2755,7 @@ fun AddEditTenancyScreen(
                                     )
                                     if (selectedUnit != null) {
                                         Text(
-                                            if (isEditing && selectedUnit.unitId == existingTenancy?.unitId) {
+                                            if (isEditing && selectedUnit.unitId == existingTenancy.unitId) {
                                                 "Current assigned unit • Tap to switch to another vacant unit"
                                             } else {
                                                 "Default Rent: ${MoneyFormatter.formatRupees(selectedUnit.monthlyRentPaise)}"
@@ -2693,7 +2780,7 @@ fun AddEditTenancyScreen(
                                     },
                                     onClick = {
                                         selectedUnitId = u.unitId
-                                        if (!isEditing || u.unitId != existingTenancy?.unitId) {
+                                        if (!isEditing || u.unitId != existingTenancy.unitId) {
                                             monthlyRentText = MoneyFormatter.paiseToInputString(u.monthlyRentPaise)
                                             electricityRateText = MoneyFormatter.paiseToInputString(u.electricityRatePaise)
                                         }

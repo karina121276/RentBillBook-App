@@ -26,6 +26,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.thecorporatedeveloper.rentbillbook.ads.AdsterraOffersSection
+import com.thecorporatedeveloper.rentbillbook.ads.AdsterraPlacementIds
+import com.thecorporatedeveloper.rentbillbook.ads.InMobiAdConfig
+import com.thecorporatedeveloper.rentbillbook.ads.InMobiBannerAd
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbErrorState
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.ShimmerListScreen
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -285,6 +291,30 @@ fun PaymentHistoryScreen(
                 onBack = onBack
             )
 
+            when {
+                state.isInitialLoading -> {
+                    ShimmerListScreen(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        showHeroPlaceholder = true,
+                        testTag = "shimmer_payments"
+                    )
+                }
+                state.loadError != null -> {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        RbbErrorState(
+                            message = state.loadError,
+                            testTag = "error_payments"
+                        )
+                    }
+                }
+                else -> {
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
@@ -401,6 +431,19 @@ fun PaymentHistoryScreen(
                             onClick = { onOpenPaymentDetails(pay.paymentId) }
                         )
                     }
+                }
+
+                item(key = "ad_banner_payments") {
+                    InMobiBannerAd(
+                        placementId = InMobiAdConfig.BANNER_PLACEMENT_ID,
+                        screenTag = "payments"
+                    )
+                }
+
+                item(key = "ad_offers_payments") {
+                    AdsterraOffersSection(placementId = AdsterraPlacementIds.PAYMENTS_OFFERS)
+                }
+            }
                 }
             }
 

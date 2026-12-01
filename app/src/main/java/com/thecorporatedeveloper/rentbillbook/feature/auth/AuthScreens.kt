@@ -27,11 +27,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Apartment
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.CircularProgressIndicator
@@ -70,6 +70,7 @@ import com.google.firebase.auth.FirebaseUser
 import com.thecorporatedeveloper.rentbillbook.R
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbPrimaryButton
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbTopBar
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RentBillBookLogo
 import com.thecorporatedeveloper.rentbillbook.core.firebase.findActivity
 import com.thecorporatedeveloper.rentbillbook.core.firebase.onGoogleSignInClicked
 import com.thecorporatedeveloper.rentbillbook.core.security.BiometricAuthHelper
@@ -149,22 +150,10 @@ fun SplashScreen(
             ) {
                 Spacer(Modifier.height(22.dp))
 
-                Surface(
-                    shape = RoundedCornerShape(26.dp),
-                    color = SurfaceWhite,
-                    border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.45f)),
-                    shadowElevation = 10.dp,
-                    modifier = Modifier
-                        .size(106.dp)
-                        .testTag("splash_logo")
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.ic_rentbillbook_brand),
-                        contentDescription = stringResource(R.string.app_name),
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
+                RentBillBookLogo(
+                    size = 108.dp,
+                    modifier = Modifier.testTag("splash_logo")
+                )
 
                 Spacer(Modifier.height(18.dp))
 
@@ -216,7 +205,7 @@ fun SplashScreen(
                         modifier = Modifier.weight(1f)
                     )
                     SplashFeatureCard(
-                        icon = Icons.Filled.ReceiptLong,
+                        icon = Icons.AutoMirrored.Filled.ReceiptLong,
                         label = stringResource(R.string.splash_bills_payments),
                         testTag = "splash_card_bills_payments",
                         modifier = Modifier.weight(1f)
@@ -372,20 +361,7 @@ fun GoogleSignInScreen(
                     horizontalArrangement = Arrangement.Center,
                     modifier = Modifier.testTag("auth_brand_header")
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = SurfaceWhite,
-                        border = BorderStroke(1.dp, SettingsBlueBorder),
-                        shadowElevation = 4.dp,
-                        modifier = Modifier.size(58.dp)
-                    ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_rentbillbook_brand),
-                            contentDescription = stringResource(R.string.app_name),
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
+                    RentBillBookLogo(size = 60.dp)
                     Spacer(Modifier.width(12.dp))
                     Column {
                         Text(

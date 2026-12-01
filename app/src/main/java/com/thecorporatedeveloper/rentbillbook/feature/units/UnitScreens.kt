@@ -278,11 +278,8 @@ fun AddEditUnitScreen(
     val requiresPropertySelection = propertyId == Routes.WIDGET_SELECT_PROPERTY || propertyId.isBlank()
     var chosenPropertyId by remember(propertyId, existing, state.properties) {
         mutableStateOf(
-            when {
-                !existing?.propertyId.isNullOrBlank() -> existing!!.propertyId
-                !requiresPropertySelection -> propertyId
-                else -> state.properties.firstOrNull()?.propertyId ?: ""
-            }
+            existing?.propertyId?.takeIf { it.isNotBlank() }
+                ?: if (!requiresPropertySelection) propertyId else state.properties.firstOrNull()?.propertyId ?: ""
         )
     }
     var propertyDropdownExpanded by remember { mutableStateOf(false) }

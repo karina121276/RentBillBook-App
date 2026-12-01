@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Clean monochrome silhouette of the RentBillBook house, apartment tower, and receipt checkmark within 66dp safe zone -->
+    <group
+        android:translateX="21"
+        android:translateY="21">
+        <!-- Apartment tower behind house -->
+        <path
+            android:fillColor="#FF000000"
+            android:pathData="M34,8 L49,4 L60,11 L60,46 L52,46 L52,16 L47,13 L47,30 L34,21 Z" />
+        <!-- House roof & chimney -->
+        <path
+            android:fillColor="#FF000000"
+            android:pathData="M11,22 L11,15 L17,15 L17,18 L27,10 L46,25 L42,29 L27,17 L8,32 L4,27 Z" />
+        <!-- House body with window cutout -->
+        <path
+            android:fillColor="#FF000000"
+            android:fillType="evenOdd"
+            android:pathData="M12,31 L27,20 L38,29 L38,34 L34,34 L34,47 L12,47 Z M20,30 L26,30 L26,36 L20,36 Z M20,38 L26,38 L26,44 L20,44 Z" />
+        <!-- Receipt with checkmark cutout -->
+        <path
+            android:fillColor="#FF000000"
+            android:fillType="evenOdd"
+            android:pathData="M37,33 L56,33 C58,33 59,34.5 59,36.5 L59,56 L55,53 L51,56 L47,53 L43,56 L39,53 L35,56 L35,36.5 C35,34.5 35.8,33 37,33 Z M41,38 L53,38 L53,40.5 L41,40.5 Z M41,43 L48,43 L48,45.5 L41,45.5 Z M46,48.5 L49,51.5 L55,44.5 L53,42.8 L49,47.5 L47.5,46 Z" />
+    </group>
+</vector>

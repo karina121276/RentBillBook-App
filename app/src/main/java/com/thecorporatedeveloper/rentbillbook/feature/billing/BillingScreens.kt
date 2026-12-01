@@ -25,8 +25,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import com.thecorporatedeveloper.rentbillbook.ads.AdsterraOffersSection
+import com.thecorporatedeveloper.rentbillbook.ads.AdsterraPlacementIds
+import com.thecorporatedeveloper.rentbillbook.ads.InMobiAdConfig
+import com.thecorporatedeveloper.rentbillbook.ads.InMobiBannerAd
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbErrorState
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.ShimmerDetailScreen
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.ShimmerListScreen
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apartment
@@ -45,7 +53,6 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MeetingRoom
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Print
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -100,6 +107,7 @@ import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbKeyValueRow
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbOutlinedButton
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbPrimaryButton
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbTopBar
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RentBillBookLogo
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.StatusPill
 import com.thecorporatedeveloper.rentbillbook.domain.model.BulkEligibilityStatus
 import com.thecorporatedeveloper.rentbillbook.domain.model.BulkGenerationSummary
@@ -241,6 +249,28 @@ fun BillListScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
+            when {
+                state.isInitialLoading -> {
+                    ShimmerListScreen(
+                        modifier = Modifier.weight(1f),
+                        showHeroPlaceholder = onBack == null,
+                        testTag = "shimmer_bills"
+                    )
+                }
+                state.loadError != null -> {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        RbbErrorState(
+                            message = state.loadError,
+                            testTag = "error_bills"
+                        )
+                    }
+                }
+                else -> {
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
@@ -382,7 +412,7 @@ fun BillListScreen(
                 if (filtered.isEmpty()) {
                     item {
                         RbbEmptyState(
-                            icon = Icons.Filled.ReceiptLong,
+                            icon = Icons.AutoMirrored.Filled.ReceiptLong,
                             title = stringResource(R.string.no_bills_title),
                             subtitle = stringResource(R.string.no_bills_subtitle),
                             actionLabel = "Generate Individual Bill",
@@ -457,6 +487,19 @@ fun BillListScreen(
                             }
                         }
                     }
+                }
+
+                item(key = "ad_banner_bills") {
+                    InMobiBannerAd(
+                        placementId = InMobiAdConfig.BANNER_PLACEMENT_ID,
+                        screenTag = "bills"
+                    )
+                }
+
+                item(key = "ad_offers_bills") {
+                    AdsterraOffersSection(placementId = AdsterraPlacementIds.BILLS_OFFERS)
+                }
+            }
                 }
             }
 
@@ -623,7 +666,7 @@ fun GenerateIndividualBillScreen(
             RbbBottomFormCtaBar {
                 RbbPrimaryButton(
                     text = "Generate Bill",
-                    icon = Icons.Filled.ReceiptLong,
+                    icon = Icons.AutoMirrored.Filled.ReceiptLong,
                     enabled = tenancy != null && selectedPeriod != null && selectedPeriod.existingBillId == null,
                     onClick = {
                         if (tenancy == null) {
@@ -1168,6 +1211,38 @@ fun BillDetailsScreen(
         )
     )
 
+    if (state.isInitialLoading && bill == null) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(backdropBrush)
+                .testTag("screen_bill_details")
+        ) {
+            RbbTopBar(title = stringResource(R.string.bill_details_title), onBack = onBack)
+            ShimmerDetailScreen(testTag = "shimmer_bill_details")
+        }
+        return
+    }
+
+    if (state.loadError != null && bill == null) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(backdropBrush)
+                .testTag("screen_bill_details")
+        ) {
+            RbbTopBar(title = stringResource(R.string.bill_details_title), onBack = onBack)
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                RbbErrorState(
+                    message = state.loadError,
+                    onRetry = { viewModel.retryDataLoad() },
+                    testTag = "error_bill_details"
+                )
+            }
+        }
+        return
+    }
+
     if (bill == null) {
         Column(
             modifier = Modifier
@@ -1314,6 +1389,13 @@ fun BillDetailsScreen(
                     audits = billAudits,
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
+            }
+        }
+
+        // 8. Sponsored Offers only (NO InMobi ad on Bill Details, placed well away from amounts & payment actions)
+        item(key = "ad_offers_bill_details") {
+            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                AdsterraOffersSection(placementId = AdsterraPlacementIds.BILL_DETAILS_OFFERS)
             }
         }
     }
@@ -1505,13 +1587,7 @@ fun BillPdfPreviewScreen(
                         verticalAlignment = Alignment.Top
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Image(
-                                painter = painterResource(id = R.drawable.ic_rentbillbook_brand),
-                                contentDescription = stringResource(R.string.app_name),
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                            )
+                            RentBillBookLogo(size = 40.dp)
                             Spacer(Modifier.width(8.dp))
                             Column {
                                 Text("RentBillBook", style = MaterialTheme.typography.titleMedium, color = NavyPrimary, fontWeight = FontWeight.Bold)

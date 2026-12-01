@@ -2672,6 +2672,7 @@ class RentBillBookRepository(
         val resolvedSize = persisted?.fileSizeBytes ?: directExisting?.length()?.takeIf { it > 0L } ?: maxOf(1L, fileSize)
         val resolvedMime = persisted?.mimeType ?: cleanMime
 
+        AttachmentStorageManager.clearDocumentUploadError(context, docId)
         val entity = DocumentEntity(
             documentId = docId,
             landlordId = landlordId,
@@ -2687,7 +2688,7 @@ class RentBillBookRepository(
             mimeType = resolvedMime,
             fileSize = resolvedSize,
             uploadedAt = now,
-            uploadStatus = "LOCAL_ONLY"
+            uploadStatus = "PENDING_UPLOAD"
         )
         db.documentNotificationSyncDao().upsertDocument(entity)
         enqueue(
@@ -2775,6 +2776,34 @@ class RentBillBookRepository(
             Result.failure(e)
         }
     }
+
+    suspend fun retryPendingDocumentUploadsDetailed(
+        landlordId: String,
+        onProgress: (com.thecorporatedeveloper.rentbillbook.core.firebase.AttachmentUploadProgress) -> Unit = {}
+    ): Result<com.thecorporatedeveloper.rentbillbook.core.firebase.AttachmentSyncBatchResult> {
+        return try {
+            val result = syncService.retryPendingDocumentUploadsDetailed(landlordId, onProgress)
+            Result.success(result)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun retrySingleDocumentUpload(
+        landlordId: String,
+        documentId: String,
+        onProgress: (com.thecorporatedeveloper.rentbillbook.core.firebase.AttachmentUploadProgress) -> Unit = {}
+    ): Result<com.thecorporatedeveloper.rentbillbook.core.firebase.AttachmentSyncBatchResult> {
+        return try {
+            val result = syncService.retrySingleDocumentUpload(landlordId, documentId, onProgress)
+            Result.success(result)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun getAllDocumentUploadErrors(): Map<String, String> =
+        AttachmentStorageManager.getAllDocumentUploadErrors(context)
 
     suspend fun markNotificationRead(landlordId: String, notificationId: String) {
         db.documentNotificationSyncDao().markNotificationRead(landlordId, notificationId)

@@ -228,6 +228,7 @@ object SharedPaymentIntentHandler {
                         if (read <= 0) break
                         totalBytes += read
                         if (totalBytes > MAX_SHARED_IMAGE_BYTES) {
+                            tempFile.delete()
                             return Result.failure(IllegalArgumentException("Shared screenshot exceeds 10 MB limit."))
                         }
                         if (headerRead < headerBytes.size) {

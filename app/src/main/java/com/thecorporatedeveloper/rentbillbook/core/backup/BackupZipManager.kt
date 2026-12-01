@@ -28,6 +28,7 @@ import com.thecorporatedeveloper.rentbillbook.core.database.UnitEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.UserDeviceEntity
 import com.thecorporatedeveloper.rentbillbook.core.firebase.FirebaseStorageService
 import com.thecorporatedeveloper.rentbillbook.core.security.PinSecurityManager
+import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -188,6 +189,8 @@ class BackupZipManager(
         const val ZIP_BACKUP_VERSION = 3
         const val BACKUP_FORMAT_ZIP_V1 = "RENTBILLBOOK_ZIP_V1"
         const val BACKUP_APP_ID = "RentBillBook"
+        const val MAX_ZIP_JSON_BYTES = 25L * 1024L * 1024L
+        const val MAX_ZIP_ATTACHMENT_BYTES = 15L * 1024L * 1024L
 
         val CATEGORY_FOLDERS = listOf(
             "properties",
@@ -198,6 +201,35 @@ class BackupZipManager(
             "payment_proofs",
             "other_documents"
         )
+
+        internal fun isSafeZipAttachmentPath(zipPath: String): Boolean {
+            if (zipPath.isBlank() || zipPath.length > 512) return false
+            if (zipPath.startsWith("/") || zipPath.contains("\\") || zipPath.contains('\u0000')) return false
+            val segments = zipPath.split("/")
+            if (segments.any { it.isEmpty() || it == "." || it == ".." }) return false
+            return segments.size >= 3 && segments[0] == "attachments"
+        }
+
+        internal fun readZipEntryBounded(zf: ZipFile, entry: ZipEntry, maxBytes: Long): ByteArray {
+            if (entry.size > maxBytes) {
+                throw IllegalArgumentException("ZIP entry '${entry.name}' exceeds maximum allowed size ($maxBytes bytes).")
+            }
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0L
+            zf.getInputStream(entry).use { input ->
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > maxBytes) {
+                        throw IllegalArgumentException("ZIP entry '${entry.name}' exceeds maximum allowed size ($maxBytes bytes).")
+                    }
+                    out.write(buf, 0, read)
+                }
+            }
+            return out.toByteArray()
+        }
     }
 
     private data class AttachmentCandidate(
@@ -497,6 +529,9 @@ class BackupZipManager(
                 )
             )
             Result.success(report)
+        } catch (ce: CancellationException) {
+            if (tempFile.exists()) tempFile.delete()
+            throw ce
         } catch (e: Exception) {
             if (tempFile.exists()) tempFile.delete()
             onProgress(
@@ -523,6 +558,8 @@ class BackupZipManager(
             val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                 ?: return Result.failure(IllegalArgumentException("Unable to read the selected backup file."))
             inspectBackupBytes(landlordId, displayName, rawBytes)
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -537,6 +574,8 @@ class BackupZipManager(
                 return Result.failure(IllegalArgumentException("Selected backup file is empty or missing."))
             }
             inspectBackupBytes(landlordId, file.name, file.readBytes())
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -763,6 +802,15 @@ class BackupZipManager(
                             message = "Extracting ${entry.originalFilename} (${idx + 1}/${manifestEntries.size})"
                         )
                     )
+                    if (!isSafeZipAttachmentPath(entry.zipPath)) {
+                        missingOrFailed += MissingAttachmentReport(
+                            attachmentId = entry.attachmentId,
+                            fileName = entry.originalFilename,
+                            category = entry.fileCategory,
+                            reason = "Unsafe attachment path rejected (${entry.zipPath})."
+                        )
+                        return@forEachIndexed
+                    }
                     val ze = zf.getEntry(entry.zipPath)
                     if (ze == null) {
                         missingOrFailed += MissingAttachmentReport(
@@ -773,7 +821,7 @@ class BackupZipManager(
                         )
                         return@forEachIndexed
                     }
-                    val bytes = zf.getInputStream(ze).use { it.readBytes() }
+                    val bytes = readZipEntryBounded(zf, ze, MAX_ZIP_ATTACHMENT_BYTES)
                     val actualChecksum = AttachmentStorageManager.sha256Hex(bytes)
                     if (bytes.size.toLong() != entry.fileSize || actualChecksum != entry.checksum) {
                         missingOrFailed += MissingAttachmentReport(
@@ -949,12 +997,7 @@ class BackupZipManager(
                     )
                     val localFile = restoredDocFiles[doc.documentId]
                     val uploadRes = storageService.uploadLocalDocument(
-                        landlordId = landlordId,
-                        documentId = doc.documentId,
-                        documentType = doc.documentType,
-                        fileName = doc.fileName,
-                        localUriOrPath = localFile?.absolutePath ?: doc.storagePath,
-                        mimeType = doc.mimeType
+                        doc.copy(storagePath = localFile?.absolutePath ?: doc.storagePath)
                     )
                     uploadRes.onSuccess { cloudPath ->
                         if (localFile != null) {
@@ -2295,7 +2338,7 @@ class BackupZipManager(
                         verified = false,
                         errorMessage = "ZIP archive is missing backup.json."
                     )
-                val backupText = zf.getInputStream(backupEntry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val backupText = readZipEntryBounded(zf, backupEntry, MAX_ZIP_JSON_BYTES).toString(Charsets.UTF_8)
                 val backupJson = JSONObject(backupText)
                 if (backupJson.optString("app") != BACKUP_APP_ID) {
                     return ZipIntegrityCheckResult(
@@ -2317,7 +2360,7 @@ class BackupZipManager(
                         backupJson = backupJson,
                         errorMessage = "ZIP archive is missing manifest.json."
                     )
-                val manifestText = zf.getInputStream(manifestEntry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val manifestText = readZipEntryBounded(zf, manifestEntry, MAX_ZIP_JSON_BYTES).toString(Charsets.UTF_8)
                 val manifestJson = JSONObject(manifestText)
                 val arr = manifestJson.optJSONArray("attachments") ?: JSONArray()
                 val entries = parseManifestArray(arr)
@@ -2325,6 +2368,16 @@ class BackupZipManager(
                 var verifiedCount = 0
 
                 entries.forEachIndexed { idx, entry ->
+                    if (!isSafeZipAttachmentPath(entry.zipPath)) {
+                        mismatches += MissingAttachmentReport(
+                            attachmentId = entry.attachmentId,
+                            fileName = entry.originalFilename,
+                            category = entry.fileCategory,
+                            reason = "Unsafe attachment path rejected: ${entry.zipPath}"
+                        )
+                        onProgress(idx + 1, entries.size)
+                        return@forEachIndexed
+                    }
                     val ze = zf.getEntry(entry.zipPath)
                     if (ze == null) {
                         mismatches += MissingAttachmentReport(
@@ -2334,7 +2387,7 @@ class BackupZipManager(
                             reason = "Manifest entry missing in ZIP: ${entry.zipPath}"
                         )
                     } else {
-                        val bytes = zf.getInputStream(ze).use { it.readBytes() }
+                        val bytes = readZipEntryBounded(zf, ze, MAX_ZIP_ATTACHMENT_BYTES)
                         val sha = AttachmentStorageManager.sha256Hex(bytes)
                         if (bytes.size.toLong() != entry.fileSize || sha != entry.checksum) {
                             mismatches += MissingAttachmentReport(

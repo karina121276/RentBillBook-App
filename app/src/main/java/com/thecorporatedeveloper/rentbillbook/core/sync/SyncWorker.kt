@@ -34,15 +34,26 @@ class SyncWorker(
                         emitDueNotifications = false
                     )
                 }
-                Result.success()
+                // Schedule exponential backoff retry if any attachment upload or queue item still failed
+                val stillHasPending = runCatching {
+                    app.container.syncService.hasPendingOrFailedWork(landlordId)
+                }.getOrDefault(false)
+                if (stillHasPending && runAttemptCount < MAX_BACKOFF_ATTEMPTS) {
+                    Result.retry()
+                } else {
+                    Result.success()
+                }
             }
             syncResult.exceptionOrNull() is DeviceRevokedException -> Result.failure()
-            else -> Result.retry()
+            else -> {
+                if (runAttemptCount < MAX_BACKOFF_ATTEMPTS) Result.retry() else Result.failure()
+            }
         }
     }
 
     companion object {
         const val KEY_LANDLORD_ID = "landlord_id"
+        private const val MAX_BACKOFF_ATTEMPTS = 5
         private const val UNIQUE_ONE_TIME = "rentbillbook_sync_now"
         private const val UNIQUE_PERIODIC = "rentbillbook_sync_periodic"
 
@@ -54,11 +65,11 @@ class SyncWorker(
                 val req = OneTimeWorkRequestBuilder<SyncWorker>()
                     .setConstraints(constraints)
                     .setInputData(Data.Builder().putString(KEY_LANDLORD_ID, landlordId).build())
-                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
+                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                     .build()
                 WorkManager.getInstance(context).enqueueUniqueWork(
                     UNIQUE_ONE_TIME,
-                    ExistingWorkPolicy.REPLACE,
+                    ExistingWorkPolicy.APPEND_OR_REPLACE,
                     req
                 )
             } catch (_: Exception) {
@@ -74,6 +85,7 @@ class SyncWorker(
                 val req = PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES)
                     .setConstraints(constraints)
                     .setInputData(Data.Builder().putString(KEY_LANDLORD_ID, landlordId).build())
+                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                     .build()
                 WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                     UNIQUE_PERIODIC,

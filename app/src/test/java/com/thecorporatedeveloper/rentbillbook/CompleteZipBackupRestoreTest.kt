@@ -518,7 +518,7 @@ class CompleteZipBackupRestoreTest {
             uid, "PAYMENT_PROOF", "pay_retry.png", Uri.fromFile(extFile).toString(),
             "image/png", docBytes.size.toLong()
         ).getOrThrow()
-        assertEquals("LOCAL_ONLY", doc.uploadStatus)
+        assertEquals("PENDING_UPLOAD", doc.uploadStatus)
 
         // First upload attempt fails due to offline transport -> status FAILED, local file preserved!
         transport.failNextUpload = true

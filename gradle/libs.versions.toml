@@ -42,9 +42,13 @@ credentials = "1.5.0"
 googleid = "1.1.1"
 workRuntime = "2.10.0"
 mlkitTextRecognition = "16.0.1"
+inmobiAdsKotlin = "11.5.1"
+browser = "1.8.0"
 
 
 [libraries]
+androidx-browser = { group = "androidx.browser", name = "browser", version.ref = "browser" }
+inmobi-ads-kotlin = { group = "com.inmobi.monetization", name = "inmobi-ads-kotlin", version.ref = "inmobiAdsKotlin" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junitVersion" }

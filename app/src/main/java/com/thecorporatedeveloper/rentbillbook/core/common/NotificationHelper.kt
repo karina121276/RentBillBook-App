@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -102,6 +104,12 @@ object NotificationHelper {
         intent?.removeExtra(EXTRA_YEAR_MONTH)
     }
 
+    private fun loadBrandLargeIcon(context: Context): Bitmap? {
+        return runCatching {
+            BitmapFactory.decodeResource(context.resources, R.drawable.ic_rentbillbook_brand)
+        }.getOrNull()
+    }
+
     fun showLocalNotification(
         context: Context,
         title: String,
@@ -111,7 +119,8 @@ object NotificationHelper {
         if (!hasNotificationPermission(context)) return
         ensureChannel(context)
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification_rentbillbook)
+            .apply { loadBrandLargeIcon(context)?.let { setLargeIcon(it) } }
             .setContentTitle(title)
             .setContentText(message)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
@@ -157,7 +166,8 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notification = NotificationCompat.Builder(context, CHANNEL_MONTHLY_REMINDERS)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification_rentbillbook)
+            .apply { loadBrandLargeIcon(context)?.let { setLargeIcon(it) } }
             .setContentTitle(title)
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))

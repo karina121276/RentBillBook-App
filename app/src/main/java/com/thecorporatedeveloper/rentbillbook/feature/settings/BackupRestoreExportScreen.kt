@@ -114,6 +114,8 @@ fun BackupRestoreExportScreen(
     val backupProgress by viewModel.backupProgress.collectAsStateWithLifecycle()
     val latestBackupReport by viewModel.latestBackupReport.collectAsStateWithLifecycle()
     val latestRestoreReport by viewModel.latestRestoreReport.collectAsStateWithLifecycle()
+    val attachmentUploadProgress by viewModel.attachmentUploadProgress.collectAsStateWithLifecycle()
+    val attachmentErrors by viewModel.attachmentErrors.collectAsStateWithLifecycle()
 
     var selectedBackupName by remember { mutableStateOf<String?>(null) }
     var inspectionSummary by remember { mutableStateOf<UnifiedBackupInspectionSummary?>(null) }
@@ -182,7 +184,11 @@ fun BackupRestoreExportScreen(
     }
 
     val pendingCloudDocs = remember(state.documents) {
-        state.documents.count { it.uploadStatus in setOf("LOCAL_ONLY", "PENDING_UPLOAD", "FAILED") }
+        state.documents.count { it.uploadStatus in setOf("LOCAL_ONLY", "PENDING_UPLOAD", "FAILED", "UPLOADING") }
+    }
+    val latestAttachmentError = remember(state.documents, attachmentErrors) {
+        state.documents.firstOrNull { it.uploadStatus == "FAILED" }?.let { attachmentErrors[it.documentId] }
+            ?: attachmentErrors.values.firstOrNull()
     }
 
     val activeProgressVisible = isBusy || (
@@ -261,47 +267,78 @@ fun BackupRestoreExportScreen(
                     }
                 }
 
-                if (pendingCloudDocs > 0) {
+                if (pendingCloudDocs > 0 || attachmentUploadProgress != null) {
+                    val uploadProg = attachmentUploadProgress
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("pending_cloud_uploads_card"),
                         shape = RoundedCornerShape(16.dp),
-                        color = SettingsAmberSurface,
-                        border = BorderStroke(1.dp, SettingsAmberBorder)
+                        color = if (!latestAttachmentError.isNullOrBlank() && uploadProg == null) SoftRedSurface else SettingsAmberSurface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (!latestAttachmentError.isNullOrBlank() && uploadProg == null) StatusRed.copy(alpha = 0.35f) else SettingsAmberBorder
+                        )
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.CloudQueue,
-                                contentDescription = null,
-                                tint = StatusOrange,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "$pendingCloudDocs attachment(s) pending cloud sync",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = NavyPrimary,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "Stored safely on device; retry upload when online.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary
-                                )
-                            }
-                            TextButton(
-                                enabled = !isBusy && !state.isSyncing,
-                                onClick = { viewModel.retryPendingCloudUploads() },
-                                modifier = Modifier.testTag("retry_cloud_uploads_button")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Sync Now", fontWeight = FontWeight.Bold, color = NavyPrimary)
+                                Icon(
+                                    imageVector = Icons.Filled.CloudQueue,
+                                    contentDescription = null,
+                                    tint = if (!latestAttachmentError.isNullOrBlank() && uploadProg == null) StatusRed else StatusOrange,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (uploadProg != null) {
+                                            "Uploading ${uploadProg.currentFileName} (${(uploadProg.currentIndex + 1).coerceAtMost(uploadProg.totalCount.coerceAtLeast(1))}/${uploadProg.totalCount.coerceAtLeast(1)})"
+                                        } else {
+                                            "$pendingCloudDocs attachment(s) pending cloud sync"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = NavyPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = when {
+                                            uploadProg != null -> "Transferring file to Firebase Storage…"
+                                            !latestAttachmentError.isNullOrBlank() -> latestAttachmentError
+                                            else -> "Stored safely on device; retry upload when online."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (!latestAttachmentError.isNullOrBlank() && uploadProg == null) StatusRed else TextSecondary,
+                                        modifier = Modifier.testTag("pending_cloud_uploads_subtitle")
+                                    )
+                                }
+                                TextButton(
+                                    enabled = !isBusy && !state.isSyncing && uploadProg == null,
+                                    onClick = { viewModel.retryPendingCloudUploads() },
+                                    modifier = Modifier.testTag("retry_cloud_uploads_button")
+                                ) {
+                                    Text(
+                                        text = if (uploadProg != null) "Syncing…" else "Sync Now",
+                                        fontWeight = FontWeight.Bold,
+                                        color = NavyPrimary
+                                    )
+                                }
+                            }
+                            if (uploadProg != null) {
+                                Spacer(Modifier.height(8.dp))
+                                LinearProgressIndicator(
+                                    progress = { uploadProg.fraction },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("attachment_upload_progress_bar"),
+                                    color = BrandBlue
+                                )
                             }
                         }
                     }

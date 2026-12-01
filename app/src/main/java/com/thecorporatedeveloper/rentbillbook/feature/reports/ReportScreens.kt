@@ -34,10 +34,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.navigationBarsPadding
+import com.thecorporatedeveloper.rentbillbook.ads.AdsterraOffersSection
+import com.thecorporatedeveloper.rentbillbook.ads.AdsterraPlacementIds
+import com.thecorporatedeveloper.rentbillbook.ads.InMobiAdConfig
+import com.thecorporatedeveloper.rentbillbook.ads.InMobiBannerAd
+import com.thecorporatedeveloper.rentbillbook.ads.InMobiNativeAd
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbErrorState
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.ShimmerListScreen
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.ShimmerReportsOverview
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Apartment
 import androidx.compose.material.icons.filled.BarChart
@@ -56,7 +65,6 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
@@ -263,6 +271,22 @@ fun ReportsOverviewScreen(
             onExportClick = { showExportDialog = true }
         )
 
+        if (state.isInitialLoading) {
+            ShimmerReportsOverview()
+        } else if (state.loadError != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                RbbErrorState(
+                    message = state.loadError,
+                    onRetry = { viewModel.retryDataLoad() },
+                    testTag = "error_reports"
+                )
+            }
+        } else {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -427,7 +451,15 @@ fun ReportsOverviewScreen(
                 testTag = "export_report_pdf_btn"
             )
 
+            InMobiNativeAd(
+                placementId = InMobiAdConfig.NATIVE_PLACEMENT_ID,
+                screenTag = "reports"
+            )
+
+            AdsterraOffersSection(placementId = AdsterraPlacementIds.REPORTS_OFFERS)
+
             Spacer(Modifier.height(16.dp))
+        }
         }
     }
 
@@ -2249,18 +2281,55 @@ fun NotificationsScreen(
                 }
             }
 
-            if (state.notifications.isEmpty()) {
+            if (state.isInitialLoading) {
+                ShimmerListScreen(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 600.dp)
+                        .weight(1f),
+                    showHeroPlaceholder = false,
+                    showChipsPlaceholder = false,
+                    testTag = "shimmer_notifications"
+                )
+            } else if (state.loadError != null) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .widthIn(max = 600.dp)
                         .weight(1f),
                     contentAlignment = Alignment.Center
                 ) {
-                    RbbEmptyState(
-                        icon = Icons.Filled.NotificationsNone,
-                        title = stringResource(R.string.empty_notifications),
-                        subtitle = "Payment receipts, generated bills, meter readings, reminders, and backup updates will appear here."
+                    RbbErrorState(
+                        message = state.loadError,
+                        onRetry = { viewModel.retryDataLoad() },
+                        testTag = "error_notifications"
                     )
+                }
+            } else if (state.notifications.isEmpty()) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 600.dp)
+                        .weight(1f),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item(key = "empty_notifications_state") {
+                        RbbEmptyState(
+                            icon = Icons.Filled.NotificationsNone,
+                            title = stringResource(R.string.empty_notifications),
+                            subtitle = "Payment receipts, generated bills, meter readings, reminders, and backup updates will appear here."
+                        )
+                    }
+                    item(key = "ad_banner_notifications") {
+                        InMobiBannerAd(
+                            placementId = InMobiAdConfig.BANNER_PLACEMENT_ID,
+                            screenTag = "notifications"
+                        )
+                    }
+                    item(key = "ad_offers_notifications") {
+                        AdsterraOffersSection(placementId = AdsterraPlacementIds.NOTIFICATIONS_OFFERS)
+                    }
                 }
             } else {
                 LazyColumn(
@@ -2327,6 +2396,15 @@ fun NotificationsScreen(
                             )
                         }
                     }
+                    item(key = "ad_banner_notifications") {
+                        InMobiBannerAd(
+                            placementId = InMobiAdConfig.BANNER_PLACEMENT_ID,
+                            screenTag = "notifications"
+                        )
+                    }
+                    item(key = "ad_offers_notifications") {
+                        AdsterraOffersSection(placementId = AdsterraPlacementIds.NOTIFICATIONS_OFFERS)
+                    }
                     item { Spacer(Modifier.height(12.dp)) }
                 }
             }
@@ -2365,7 +2443,7 @@ private fun NotificationCard(
 ) {
     val (bg, tint, icon) = when (n.notificationType) {
         "PAYMENT_RECEIVED" -> Triple(SoftGreenSurface, StatusGreen, Icons.Filled.AccountBalanceWallet)
-        "BILL_GENERATED" -> Triple(IceBlueSurface, BrandBlue, Icons.Filled.ReceiptLong)
+        "BILL_GENERATED" -> Triple(IceBlueSurface, BrandBlue, Icons.AutoMirrored.Filled.ReceiptLong)
         "BILL_REMINDER" -> Triple(IceBlueSurface, BrandBlue, Icons.Filled.CalendarMonth)
         "METER_READING", "READING_REMINDER" -> Triple(SoftOrangeSurface, StatusOrange, Icons.Filled.Bolt)
         "NEW_TENANT" -> Triple(SoftPurpleSurface, StatusPurple, Icons.Filled.Person)

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
@@ -648,12 +649,12 @@ internal fun TenantElectricityTabContent(
                         icon = Icons.Filled.Bolt,
                         title = stringResource(R.string.empty_readings),
                         subtitle = if (canRecordReading) {
-                            "Record the latest meter reading for ${targetUnit?.unitName ?: "this unit"} to calculate electricity charges automatically."
+                            "Record the latest meter reading for ${targetUnit.unitName} to calculate electricity charges automatically."
                         } else {
                             "No meter readings recorded for this tenancy."
                         },
                         actionLabel = if (canRecordReading) stringResource(R.string.record_reading_title) else null,
-                        onAction = if (canRecordReading && activeTenancy != null) {
+                        onAction = if (canRecordReading) {
                             { onRecordReading(activeTenancy.propertyId, activeTenancy.unitId) }
                         } else null
                     )
@@ -824,7 +825,10 @@ internal fun TenantDocumentsTabContent(
     onSelectCategory: (String) -> Unit,
     onPreviewDoc: (DocumentEntity) -> Unit,
     onDeleteDoc: (DocumentEntity) -> Unit,
-    onOpenAddDocDialog: () -> Unit
+    onOpenAddDocDialog: () -> Unit,
+    attachmentErrors: Map<String, String> = emptyMap(),
+    isSyncing: Boolean = false,
+    onRetryDoc: (DocumentEntity) -> Unit = {}
 ) {
     val filteredDocs = TenantDetailsFilters.documentsForTenantByCategory(allDocs, selectedCategory)
 
@@ -904,10 +908,13 @@ internal fun TenantDocumentsTabContent(
             }
             val (syncLabel, syncBg, syncFg) = when (doc.uploadStatus) {
                 "UPLOADED" -> Triple("Synced", SoftGreenSurface, StatusGreen)
+                "UPLOADING" -> Triple("Uploading…", IceBlueSurface, BrandBlue)
                 "PENDING_UPLOAD" -> Triple("Pending Sync", SoftOrangeSurface, StatusOrange)
                 "FAILED" -> Triple("Sync Failed", SoftRedSurface, StatusRed)
                 else -> Triple("Local Only", IceBlueSurface, BrandBlue)
             }
+            val docError = if (doc.uploadStatus == "FAILED") attachmentErrors[doc.documentId] else null
+            val needsRetry = doc.uploadStatus in setOf("FAILED", "PENDING_UPLOAD", "LOCAL_ONLY")
 
         Box(
             modifier = Modifier
@@ -986,6 +993,30 @@ internal fun TenantDocumentsTabContent(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
+                        }
+                        if (!docError.isNullOrBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = docError,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StatusRed,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("doc_error_${doc.documentId}")
+                            )
+                        }
+                    }
+                    if (needsRetry) {
+                        IconButton(
+                            enabled = !isSyncing,
+                            onClick = { onRetryDoc(doc) },
+                            modifier = Modifier.testTag("retry_doc_${doc.documentId}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CloudUpload,
+                                contentDescription = "Retry cloud upload",
+                                tint = StatusOrange
+                            )
                         }
                     }
                     IconButton(
@@ -1232,6 +1263,18 @@ internal fun TenantDocumentsOverlays(
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
+                    val previewError = remember(doc.documentId, doc.uploadStatus) {
+                        if (doc.uploadStatus == "FAILED") {
+                            AttachmentStorageManager.getDocumentUploadError(context, doc.documentId)
+                        } else null
+                    }
+                    if (!previewError.isNullOrBlank()) {
+                        Text(
+                            text = "Upload error: $previewError",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusRed
+                        )
+                    }
                     val previewModel = remember(doc.documentId, doc.storagePath) {
                         AttachmentStorageManager.resolveImageModel(context, doc)
                     }

@@ -13,6 +13,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.thecorporatedeveloper.rentbillbook.RentBillBookApp
 import com.thecorporatedeveloper.rentbillbook.widget.RentBillBookQuickActionsWidgetProvider
+import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -169,6 +170,8 @@ class MonthlyReminderWorker(
                 emitDueNotifications = emitNotifications
             )
             Result.success()
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Exception) {
             Result.retry()
         }

@@ -40,6 +40,38 @@ import org.json.JSONObject
 class PaymentConflictException(message: String) : Exception(message)
 class DeviceRevokedException(message: String) : Exception(message)
 
+data class AttachmentUploadProgress(
+    val currentIndex: Int,
+    val totalCount: Int,
+    val currentFileName: String,
+    val bytesTransferred: Long = 0L,
+    val totalBytes: Long = 0L
+) {
+    val fraction: Float
+        get() {
+            if (totalCount <= 0) return 0f
+            val fileFraction = if (totalBytes > 0L) {
+                (bytesTransferred.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+            } else 0f
+            return ((currentIndex.toFloat() + fileFraction) / totalCount.toFloat()).coerceIn(0f, 1f)
+        }
+}
+
+data class AttachmentFailureDetail(
+    val documentId: String,
+    val fileName: String,
+    val errorMessage: String
+)
+
+data class AttachmentSyncBatchResult(
+    val uploadedCount: Int,
+    val failedCount: Int,
+    val failures: List<AttachmentFailureDetail> = emptyList()
+) {
+    val firstErrorSummary: String?
+        get() = failures.firstOrNull()?.errorMessage
+}
+
 /**
  * Real Cloud Firestore push & pull synchronization engine targeting the provisioned custom database ID.
  * Enforces strict landlord isolation under /landlords/{landlordId}/... and 1:1 parity with firestore.rules.
@@ -64,11 +96,10 @@ class FirestoreSyncService(
     ) : this(
         dbProvider = {
             val dbId = context.applicationContext.getString(R.string.firestore_database_id).trim()
-            if (dbId.isBlank() || dbId == "(default)") {
-                FirebaseFirestore.getInstance()
-            } else {
-                FirebaseFirestore.getInstance(dbId)
+            require(dbId.isNotBlank() && dbId != "(default)") {
+                "firestore_database_id must be configured to a named Firestore database."
             }
+            FirebaseFirestore.getInstance(dbId)
         },
         localDb = localDb,
         storageService = storageService,
@@ -152,10 +183,10 @@ class FirestoreSyncService(
                 }
             }
 
-            // Automatically retry any LOCAL_ONLY, PENDING_UPLOAD, or FAILED documents
-            // and never report UPLOADED until Firebase Storage confirms it.
-            val (uploadedDocsCount, _) = uploadPendingOrFailedDocumentsInternal(landlordId, pushFirestoreRecord = true)
-            processedCount += uploadedDocsCount
+            // Automatically retry any LOCAL_ONLY, PENDING_UPLOAD, FAILED, or stale UPLOADING documents
+            // and never report UPLOADED until Firebase Storage confirms completion.
+            val batchRes = uploadPendingOrFailedDocumentsInternal(landlordId, pushFirestoreRecord = true)
+            processedCount += batchRes.uploadedCount
 
             pullRemoteChanges(landlordId)
 
@@ -229,24 +260,31 @@ class FirestoreSyncService(
                 }
                 "CREATE" -> {
                     if (item.entityType == "DOCUMENT" && storageService != null) {
-                        maybeUploadLocalDocumentToStorage(landlordId, item.entityId, json)
+                        val uploadOutcome = maybeUploadLocalDocumentToStorage(landlordId, item.entityId, json)
+                        if (uploadOutcome.isFailure) {
+                            return Result.failure(
+                                uploadOutcome.exceptionOrNull()
+                                    ?: IllegalStateException("Attachment upload to Firebase Storage failed.")
+                            )
+                        }
+                    } else if (storageService != null) {
+                        maybeUploadEntityAssetToStorage(landlordId, item.entityType, item.entityId, json)
                     }
                     val existingSnap = ref.get().await()
                     if (!existingSnap.exists()) {
                         val map = buildCreateMap(item.entityType, landlordId, json)
                         ref.set(map).await()
                     } else if (isMutableOnCreateRetry(item.entityType, existingSnap)) {
-                        // Document already exists on server (idempotent retry / reinstall / multi-device):
-                        // apply allowed partial update rather than violating createdAt immutability.
                         val updateMap = buildUpdateMap(item.entityType, json)
                         if (updateMap.isNotEmpty()) {
                             ref.update(updateMap).await()
                         }
                     }
-                    // For append-only or financial entities (BILL, RECEIPT, AUDIT_LOG, METER_READING, etc.),
-                    // an existing doc means the original CREATE already committed; treat as idempotent success.
                 }
                 "UPDATE" -> {
+                    if (storageService != null && item.entityType != "DOCUMENT") {
+                        maybeUploadEntityAssetToStorage(landlordId, item.entityType, item.entityId, json)
+                    }
                     val existingSnap = ref.get().await()
                     if (!existingSnap.exists()) {
                         val hydrated = hydratePayloadForCreate(item.entityType, landlordId, item.entityId, json)
@@ -274,40 +312,108 @@ class FirestoreSyncService(
     }
 
     /**
-     * Uploads a local document binary to private Firebase Storage under
-     * landlords/{landlordId}/{category}/{fileName}. Tracks UPLOADING -> UPLOADED/FAILED
-     * without deleting local files prior to cloud confirmation.
+     * Uploads local entity photo/PDF assets (Property photo, Tenant photo, Landlord avatar, Receipt PDF)
+     * to structured Firebase Storage paths before writing metadata to Firestore.
+     * Preserves local cached copy via AttachmentStorageManager.indexCloudLocalFile.
+     */
+    private suspend fun maybeUploadEntityAssetToStorage(
+        landlordId: String,
+        entityType: String,
+        entityId: String,
+        json: JSONObject
+    ) {
+        val svc = storageService ?: return
+        val fieldName = when (entityType) {
+            "PROPERTY" -> "photoPath"
+            "TENANT", "LANDLORD" -> "profilePhotoPath"
+            "RECEIPT" -> "pdfStoragePath"
+            else -> return
+        }
+        val rawPath = json.optNonBlank(fieldName) ?: return
+        if (rawPath.startsWith("landlords/$landlordId/")) return
+
+        val uploadRes = svc.uploadEntityFile(
+            landlordId = landlordId,
+            entityType = entityType,
+            entityId = entityId,
+            localUriOrPath = rawPath
+        )
+        uploadRes.onSuccess { cloudPath ->
+            json.put(fieldName, cloudPath)
+            when (entityType) {
+                "PROPERTY" -> {
+                    localDb.propertyUnitDao().getProperty(landlordId, entityId)?.let { prop ->
+                        localDb.propertyUnitDao().upsertProperty(prop.copy(photoPath = cloudPath))
+                    }
+                }
+                "TENANT" -> {
+                    localDb.tenantTenancyDao().getTenant(landlordId, entityId)?.let { tenant ->
+                        localDb.tenantTenancyDao().upsertTenant(tenant.copy(profilePhotoPath = cloudPath))
+                    }
+                }
+                "LANDLORD" -> {
+                    localDb.landlordDao().getLandlord(landlordId)?.let { landlord ->
+                        localDb.landlordDao().upsert(landlord.copy(profilePhotoPath = cloudPath))
+                    }
+                }
+                "RECEIPT" -> {
+                    localDb.billingPaymentDao().getReceipts(landlordId)
+                        .firstOrNull { it.receiptId == entityId }
+                        ?.let { receipt ->
+                            localDb.billingPaymentDao().upsertReceipt(receipt.copy(pdfStoragePath = cloudPath))
+                        }
+                }
+            }
+        }
+    }
+
+    /**
+     * Uploads a local document binary to private Firebase Storage.
+     * Tracks UPLOADING -> UPLOADED/FAILED without deleting local files prior to cloud confirmation,
+     * and returns the real Result<String> so failures propagate to SyncQueue and UI diagnostics.
      */
     private suspend fun maybeUploadLocalDocumentToStorage(
         landlordId: String,
         documentId: String,
         json: JSONObject
-    ) {
-        val svc = storageService ?: return
+    ): Result<String> {
+        val svc = storageService
+            ?: return Result.failure(IllegalStateException("Firebase Storage service is not configured."))
         val docDao = localDb.documentNotificationSyncDao()
         val existingLocal = docDao.getDocuments(landlordId).firstOrNull { it.documentId == documentId }
-        val status = existingLocal?.uploadStatus ?: json.optString("uploadStatus", "LOCAL_ONLY")
-        if (status == "UPLOADED" && (existingLocal?.storagePath ?: json.optString("storagePath", ""))
-                .startsWith("landlords/$landlordId/")
-        ) {
-            return
+        val status = existingLocal?.uploadStatus ?: json.optString("uploadStatus", "PENDING_UPLOAD")
+        val currentPath = existingLocal?.storagePath?.takeIf { it.isNotBlank() } ?: json.optString("storagePath", "")
+        if (status == "UPLOADED" && currentPath.startsWith("landlords/$landlordId/")) {
+            return Result.success(currentPath)
         }
-        val localPath = existingLocal?.storagePath?.takeIf { it.isNotBlank() } ?: json.optString("storagePath", "")
-        if (localPath.isBlank()) return
+        if (currentPath.isBlank()) {
+            return Result.failure(IllegalStateException("Attachment storage path is empty."))
+        }
+
+        val targetDoc = existingLocal ?: DocumentEntity(
+            documentId = documentId,
+            landlordId = landlordId,
+            propertyId = json.optNonBlank("propertyId"),
+            unitId = json.optNonBlank("unitId"),
+            tenantId = json.optNonBlank("tenantId"),
+            tenancyId = json.optNonBlank("tenancyId"),
+            billId = json.optNonBlank("billId"),
+            paymentId = json.optNonBlank("paymentId"),
+            documentType = json.optString("documentType", "OTHER"),
+            fileName = json.optString("fileName", "document"),
+            storagePath = currentPath,
+            mimeType = json.optString("mimeType", "application/octet-stream"),
+            fileSize = json.optLong("fileSize", 1L),
+            uploadedAt = System.currentTimeMillis(),
+            uploadStatus = "UPLOADING"
+        )
 
         if (existingLocal != null) {
             docDao.upsertDocument(existingLocal.copy(uploadStatus = "UPLOADING"))
         }
 
-        val uploadRes = svc.uploadLocalDocument(
-            landlordId = landlordId,
-            documentId = documentId,
-            documentType = existingLocal?.documentType ?: json.optString("documentType", "OTHER"),
-            fileName = existingLocal?.fileName ?: json.optString("fileName", "document"),
-            localUriOrPath = localPath,
-            mimeType = existingLocal?.mimeType ?: json.optString("mimeType", "application/octet-stream")
-        )
-        uploadRes.onSuccess { cloudPath ->
+        val uploadRes = svc.uploadLocalDocument(targetDoc)
+        return uploadRes.onSuccess { cloudPath ->
             json.put("storagePath", cloudPath)
             json.put("uploadStatus", "UPLOADED")
             if (existingLocal != null) {
@@ -316,7 +422,7 @@ class FirestoreSyncService(
                 )
             }
         }.onFailure {
-            // Retain local storagePath untouched and mark FAILED so future sync retries automatically
+            // Retain original local file and storagePath untouched; mark FAILED for automatic retry.
             json.put("uploadStatus", "FAILED")
             if (existingLocal != null) {
                 docDao.upsertDocument(existingLocal.copy(uploadStatus = "FAILED"))
@@ -325,41 +431,148 @@ class FirestoreSyncService(
     }
 
     /**
+     * Checks whether any pending/failed SyncQueue items or un-uploaded documents remain for [landlordId],
+     * used by SyncWorker to schedule exponential backoff retry instead of stopping early.
+     */
+    suspend fun hasPendingOrFailedWork(landlordId: String): Boolean {
+        val dao = localDb.documentNotificationSyncDao()
+        val pendingQueue = dao.getPendingSyncItems(landlordId)
+        if (pendingQueue.isNotEmpty()) return true
+        val pendingDocs = dao.getDocuments(landlordId).any { doc ->
+            doc.uploadStatus in setOf("LOCAL_ONLY", "PENDING_UPLOAD", "FAILED", "UPLOADING") ||
+                (doc.uploadStatus == "UPLOADED" && !doc.storagePath.startsWith("landlords/$landlordId/"))
+        }
+        return pendingDocs
+    }
+
+    /**
      * Uploads all LOCAL_ONLY, PENDING_UPLOAD, FAILED, or stale UPLOADING documents for [landlordId]
-     * to Firebase Storage. Returns Pair(uploadedCount, failedCount).
+     * to Firebase Storage. Returns Pair(uploadedCount, failedCount) for backward compatibility.
      */
     suspend fun retryPendingDocumentUploads(landlordId: String): Pair<Int, Int> {
+        val batch = retryPendingDocumentUploadsDetailed(landlordId)
+        return batch.uploadedCount to batch.failedCount
+    }
+
+    /**
+     * Uploads all pending/failed documents for [landlordId] with real progress callbacks and exact
+     * per-attachment error details. Also retries un-uploaded local property/tenant photos.
+     */
+    suspend fun retryPendingDocumentUploadsDetailed(
+        landlordId: String,
+        onProgress: (AttachmentUploadProgress) -> Unit = {}
+    ): AttachmentSyncBatchResult = syncMutex.withLock {
         requireLandlordUid(landlordId)
-        return uploadPendingOrFailedDocumentsInternal(landlordId, pushFirestoreRecord = true)
+        val batch = uploadPendingOrFailedDocumentsInternal(
+            landlordId = landlordId,
+            pushFirestoreRecord = true,
+            onlyDocumentId = null,
+            onProgress = onProgress
+        )
+        // Best-effort retry for local property/tenant photos not yet uploaded to Storage
+        retryPendingEntityPhotosInternal(landlordId)
+        batch
+    }
+
+    /**
+     * Retries uploading a single specific document immediately from Tenant Details or Preview.
+     */
+    suspend fun retrySingleDocumentUpload(
+        landlordId: String,
+        documentId: String,
+        onProgress: (AttachmentUploadProgress) -> Unit = {}
+    ): AttachmentSyncBatchResult = syncMutex.withLock {
+        requireLandlordUid(landlordId)
+        uploadPendingOrFailedDocumentsInternal(
+            landlordId = landlordId,
+            pushFirestoreRecord = true,
+            onlyDocumentId = documentId,
+            onProgress = onProgress
+        )
+    }
+
+    private suspend fun retryPendingEntityPhotosInternal(landlordId: String) {
+        val svc = storageService ?: return
+        val props = localDb.propertyUnitDao().getProperties(landlordId)
+        for (prop in props) {
+            val raw = prop.photoPath?.takeIf { it.isNotBlank() && !it.startsWith("landlords/$landlordId/") } ?: continue
+            svc.uploadEntityFile(landlordId, "PROPERTY", prop.propertyId, raw).onSuccess { cloudPath ->
+                localDb.propertyUnitDao().upsertProperty(prop.copy(photoPath = cloudPath))
+                runCatching {
+                    landlordDoc(landlordId).collection("properties").document(prop.propertyId)
+                        .update(mapOf("photoPath" to cloudPath, "updatedAt" to FieldValue.serverTimestamp()))
+                        .await()
+                }
+            }
+        }
+        val tenants = localDb.tenantTenancyDao().getTenants(landlordId)
+        for (tenant in tenants) {
+            val raw = tenant.profilePhotoPath?.takeIf { it.isNotBlank() && !it.startsWith("landlords/$landlordId/") } ?: continue
+            svc.uploadEntityFile(landlordId, "TENANT", tenant.tenantId, raw).onSuccess { cloudPath ->
+                localDb.tenantTenancyDao().upsertTenant(tenant.copy(profilePhotoPath = cloudPath))
+                runCatching {
+                    landlordDoc(landlordId).collection("tenants").document(tenant.tenantId)
+                        .update(mapOf("profilePhotoPath" to cloudPath, "updatedAt" to FieldValue.serverTimestamp()))
+                        .await()
+                }
+            }
+        }
     }
 
     private suspend fun uploadPendingOrFailedDocumentsInternal(
         landlordId: String,
-        pushFirestoreRecord: Boolean
-    ): Pair<Int, Int> {
-        val svc = storageService ?: return 0 to 0
+        pushFirestoreRecord: Boolean,
+        onlyDocumentId: String? = null,
+        onProgress: (AttachmentUploadProgress) -> Unit = {}
+    ): AttachmentSyncBatchResult {
+        val svc = storageService ?: return AttachmentSyncBatchResult(0, 0)
         val docDao = localDb.documentNotificationSyncDao()
-        val candidates = docDao.getDocuments(landlordId).filter { doc ->
-            doc.uploadStatus in setOf("LOCAL_ONLY", "PENDING_UPLOAD", "FAILED", "UPLOADING") ||
-                (doc.uploadStatus == "UPLOADED" && !doc.storagePath.startsWith("landlords/$landlordId/"))
+        val allDocs = docDao.getDocuments(landlordId)
+        val candidates = allDocs.filter { doc ->
+            val matchesId = onlyDocumentId == null || doc.documentId == onlyDocumentId
+            matchesId && (
+                doc.uploadStatus in setOf("LOCAL_ONLY", "PENDING_UPLOAD", "FAILED", "UPLOADING") ||
+                    (doc.uploadStatus == "UPLOADED" && !doc.storagePath.startsWith("landlords/$landlordId/"))
+                )
         }
         var uploaded = 0
         var failed = 0
-        for (doc in candidates) {
-            docDao.upsertDocument(doc.copy(uploadStatus = "UPLOADING"))
-            val uploadRes = svc.uploadLocalDocument(
-                landlordId = landlordId,
-                documentId = doc.documentId,
-                documentType = doc.documentType,
-                fileName = doc.fileName,
-                localUriOrPath = doc.storagePath,
-                mimeType = doc.mimeType
+        val failures = mutableListOf<AttachmentFailureDetail>()
+        val total = candidates.size
+
+        candidates.forEachIndexed { index, doc ->
+            onProgress(
+                AttachmentUploadProgress(
+                    currentIndex = index,
+                    totalCount = total,
+                    currentFileName = doc.fileName,
+                    bytesTransferred = 0L,
+                    totalBytes = doc.fileSize.coerceAtLeast(1L)
+                )
             )
+            docDao.upsertDocument(doc.copy(uploadStatus = "UPLOADING"))
+            val uploadRes = svc.uploadLocalDocument(doc) { transferred, totalBytes ->
+                onProgress(
+                    AttachmentUploadProgress(
+                        currentIndex = index,
+                        totalCount = total,
+                        currentFileName = doc.fileName,
+                        bytesTransferred = transferred,
+                        totalBytes = totalBytes.coerceAtLeast(1L)
+                    )
+                )
+            }
             uploadRes.onSuccess { cloudPath ->
                 val updatedDoc = doc.copy(storagePath = cloudPath, uploadStatus = "UPLOADED")
                 docDao.upsertDocument(updatedDoc)
+
+                // Mark any pending/failed sync queue CREATE entries for this document as SYNCED
+                val existingQueueItems = docDao.getPendingSyncItems(landlordId)
+                    .filter { it.entityType == "DOCUMENT" && it.entityId == doc.documentId }
+
+                var firestoreSynced = !pushFirestoreRecord
                 if (pushFirestoreRecord) {
-                    runCatching {
+                    val fsRes = runCatching {
                         val docRef = landlordDoc(landlordId).collection("documents").document(doc.documentId)
                         val snap = docRef.get().await()
                         if (!snap.exists()) {
@@ -387,14 +600,85 @@ class FirestoreSyncService(
                             ).await()
                         }
                     }
+                    firestoreSynced = fsRes.isSuccess
+                    if (fsRes.isFailure) {
+                        // Queue a metadata-only UPDATE so Firestore converges without re-uploading binary
+                        docDao.enqueueSync(
+                            SyncQueueEntity(
+                                operationId = "sync_docmeta_${doc.documentId}",
+                                landlordId = landlordId,
+                                entityType = "DOCUMENT",
+                                entityId = doc.documentId,
+                                operationType = "UPDATE",
+                                payload = JSONObject().apply {
+                                    put("storagePath", cloudPath)
+                                    put("uploadStatus", "UPLOADED")
+                                }.toString(),
+                                createdAt = System.currentTimeMillis(),
+                                retryCount = 0,
+                                syncStatus = "PENDING_SYNC",
+                                lastError = fsRes.exceptionOrNull()?.localizedMessage
+                            )
+                        )
+                    }
+                }
+                if (firestoreSynced) {
+                    existingQueueItems.forEach { q ->
+                        docDao.updateSyncItemStatus(q.operationId, "SYNCED", q.retryCount, null)
+                    }
                 }
                 uploaded++
-            }.onFailure {
+            }.onFailure { err ->
+                val reason = err.message?.takeIf { it.isNotBlank() } ?: FirebaseStorageService.formatUploadError(err)
                 docDao.upsertDocument(doc.copy(uploadStatus = "FAILED"))
+                val existingQueueItems = docDao.getPendingSyncItems(landlordId)
+                    .filter { it.entityType == "DOCUMENT" && it.entityId == doc.documentId }
+                if (existingQueueItems.isEmpty()) {
+                    docDao.enqueueSync(
+                        SyncQueueEntity(
+                            operationId = "sync_docretry_${doc.documentId}",
+                            landlordId = landlordId,
+                            entityType = "DOCUMENT",
+                            entityId = doc.documentId,
+                            operationType = "CREATE",
+                            payload = JSONObject().apply {
+                                if (doc.propertyId != null) put("propertyId", doc.propertyId)
+                                if (doc.unitId != null) put("unitId", doc.unitId)
+                                if (doc.tenantId != null) put("tenantId", doc.tenantId)
+                                if (doc.tenancyId != null) put("tenancyId", doc.tenancyId)
+                                if (doc.billId != null) put("billId", doc.billId)
+                                if (doc.paymentId != null) put("paymentId", doc.paymentId)
+                                put("documentType", doc.documentType)
+                                put("fileName", doc.fileName)
+                                put("storagePath", doc.storagePath)
+                                put("mimeType", doc.mimeType)
+                                put("fileSize", doc.fileSize)
+                                put("uploadStatus", "FAILED")
+                            }.toString(),
+                            createdAt = System.currentTimeMillis(),
+                            retryCount = 1,
+                            syncStatus = "SYNC_FAILED",
+                            lastError = reason
+                        )
+                    )
+                } else {
+                    existingQueueItems.forEach { q ->
+                        docDao.updateSyncItemStatus(q.operationId, "SYNC_FAILED", q.retryCount + 1, reason)
+                    }
+                }
+                failures += AttachmentFailureDetail(
+                    documentId = doc.documentId,
+                    fileName = doc.fileName,
+                    errorMessage = reason
+                )
                 failed++
             }
         }
-        return uploaded to failed
+        return AttachmentSyncBatchResult(
+            uploadedCount = uploaded,
+            failedCount = failed,
+            failures = failures
+        )
     }
 
     private fun isMutableOnCreateRetry(entityType: String, existingSnap: DocumentSnapshot): Boolean = when (entityType) {
@@ -1344,7 +1628,31 @@ class FirestoreSyncService(
                 )
             }
 
+            val existingDocsById = localDb.documentNotificationSyncDao().getDocuments(landlordId)
+                .associateBy { it.documentId }
             root.collection("documents").get().await().documents.forEach { d ->
+                val remotePath = d.getString("storagePath") ?: ""
+                val remoteStatus = d.getString("uploadStatus") ?: "UPLOADED"
+                val localExisting = existingDocsById[d.id]
+                // Never clobber a locally verified cloud upload with a stale remote FAILED/PENDING status,
+                // and preserve local storagePath when remote hasn't received a valid cloud path yet.
+                val keepLocalUploaded = localExisting != null &&
+                    localExisting.uploadStatus == "UPLOADED" &&
+                    localExisting.storagePath.startsWith("landlords/$landlordId/") &&
+                    (remoteStatus != "UPLOADED" || !remotePath.startsWith("landlords/$landlordId/"))
+                val keepLocalPendingPath = localExisting != null &&
+                    !remotePath.startsWith("landlords/$landlordId/") &&
+                    localExisting.storagePath.isNotBlank()
+                val resolvedPath = when {
+                    keepLocalUploaded -> localExisting.storagePath
+                    keepLocalPendingPath -> localExisting.storagePath
+                    else -> remotePath
+                }
+                val resolvedStatus = when {
+                    keepLocalUploaded -> "UPLOADED"
+                    keepLocalPendingPath -> localExisting.uploadStatus
+                    else -> remoteStatus
+                }
                 localDb.documentNotificationSyncDao().upsertDocument(
                     DocumentEntity(
                         documentId = d.id,
@@ -1357,11 +1665,11 @@ class FirestoreSyncService(
                         paymentId = d.getString("paymentId"),
                         documentType = d.getString("documentType") ?: "OTHER",
                         fileName = d.getString("fileName") ?: "document",
-                        storagePath = d.getString("storagePath") ?: "",
+                        storagePath = resolvedPath,
                         mimeType = d.getString("mimeType") ?: "application/octet-stream",
                         fileSize = d.getLong("fileSize") ?: 0L,
                         uploadedAt = d.tsMillis("createdAt"),
-                        uploadStatus = d.getString("uploadStatus") ?: "UPLOADED"
+                        uploadStatus = resolvedStatus
                     )
                 )
             }

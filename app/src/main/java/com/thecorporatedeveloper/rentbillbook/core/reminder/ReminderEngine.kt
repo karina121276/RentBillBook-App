@@ -523,10 +523,10 @@ object ReminderEngine {
             val sameCycleDueDate = existing != null &&
                 existing.dueDate == dueCycle.dueDate &&
                 existing.billingPeriodStart == dueCycle.billingPeriodStart
-            val prevSlotKey = if (sameCycleDueDate) existing?.lastNotifiedSlotKey else null
-            val prevDate = if (sameCycleDueDate) existing?.lastNotifiedDate else null
-            val prevCountToday = if (sameCycleDueDate && prevDate == todayIso) existing?.dailySentCount ?: 0 else 0
-            val prevDeviceId = if (sameCycleDueDate) existing?.lastNotifiedDeviceId else null
+            val prevSlotKey = if (sameCycleDueDate) existing.lastNotifiedSlotKey else null
+            val prevDate = if (sameCycleDueDate) existing.lastNotifiedDate else null
+            val prevCountToday = if (sameCycleDueDate && prevDate == todayIso) existing.dailySentCount else 0
+            val prevDeviceId = if (sameCycleDueDate) existing.lastNotifiedDeviceId else null
 
             var updated = TenancyReminderEntity(
                 reminderId = currentReminderId,
@@ -542,8 +542,8 @@ object ReminderEngine {
                 stage = newStage,
                 readingCompleted = readingCompleted,
                 billCompleted = billCompleted,
-                readingId = matchingReading?.readingId ?: if (sameCycleDueDate) existing?.readingId else null,
-                billId = matchingBill?.billId ?: if (sameCycleDueDate) existing?.billId else null,
+                readingId = matchingReading?.readingId ?: if (sameCycleDueDate) existing.readingId else null,
+                billId = matchingBill?.billId ?: if (sameCycleDueDate) existing.billId else null,
                 lastNotifiedSlotKey = prevSlotKey,
                 lastNotifiedDate = prevDate,
                 dailySentCount = if (prevDate == todayIso) prevCountToday else 0,
@@ -578,7 +578,7 @@ object ReminderEngine {
                 prevCountToday < MAX_REMINDERS_PER_DAY &&
                 prevSlotKey != "${todayIso}_${activeSlot.suffix}"
 
-            if (shouldFireNow && activeSlot != null) {
+            if (shouldFireNow) {
                 val slotKey = "${todayIso}_${activeSlot.suffix}"
                 val newDailyCount = (prevCountToday + 1).coerceAtMost(MAX_REMINDERS_PER_DAY)
                 updated = updated.copy(

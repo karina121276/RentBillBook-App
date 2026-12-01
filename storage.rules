@@ -2,7 +2,7 @@ rules_version = '2';
 
 service firebase.storage {
   match /b/{bucket}/o {
-    // Deny all unauthenticated or unmatched access
+    // Deny all unauthenticated or unmatched paths by default
     match /{allPaths=**} {
       allow read, write: if false;
     }
@@ -11,33 +11,114 @@ service firebase.storage {
       return request.auth != null && request.auth.uid == landlordId;
     }
 
-    function isAllowedFile() {
-      return request.resource.size > 0 &&
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAllowedAttachmentFile() {
+      return request.resource != null &&
+             request.resource.size > 0 &&
              request.resource.size <= 10 * 1024 * 1024 &&
              (request.resource.contentType.matches('image/.*') ||
               request.resource.contentType == 'application/pdf' ||
               request.resource.contentType == 'application/json' ||
-              request.resource.contentType == 'application/zip' ||
-              request.resource.contentType == 'application/x-zip-compressed' ||
-              request.resource.contentType == 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+              request.resource.contentType == 'application/msword' ||
+              request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+              request.resource.contentType == 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
+              request.resource.contentType == 'text/plain' ||
+              request.resource.contentType == 'text/csv');
     }
 
+    function isAllowedBackupFile() {
+      return request.resource != null &&
+             request.resource.size > 0 &&
+             request.resource.size <= 25 * 1024 * 1024 &&
+             (request.resource.contentType == 'application/zip' ||
+              request.resource.contentType == 'application/x-zip-compressed' ||
+              request.resource.contentType == 'application/json');
+    }
+
+    // --- Structured entity-scoped landlord paths ---
+
+    // Property photos & property attachments
+    match /landlords/{landlordId}/properties/{propertyId}/{fileName} {
+      allow read, delete: if isLandlord(landlordId) && isValidId(propertyId);
+      allow write: if isLandlord(landlordId) && isValidId(propertyId) && isAllowedAttachmentFile();
+    }
+
+    // Tenant identity proofs, other documents, and profile photos
+    match /landlords/{landlordId}/tenants/{tenantId}/documents/{fileName} {
+      allow read, delete: if isLandlord(landlordId) && isValidId(tenantId);
+      allow write: if isLandlord(landlordId) && isValidId(tenantId) && isAllowedAttachmentFile();
+    }
+
+    match /landlords/{landlordId}/tenants/{tenantId}/photos/{fileName} {
+      allow read, delete: if isLandlord(landlordId) && isValidId(tenantId);
+      allow write: if isLandlord(landlordId) && isValidId(tenantId) && isAllowedAttachmentFile();
+    }
+
+    // Rental agreements scoped to tenancy
+    match /landlords/{landlordId}/tenancies/{tenancyId}/agreements/{fileName} {
+      allow read, delete: if isLandlord(landlordId) && isValidId(tenancyId);
+      allow write: if isLandlord(landlordId) && isValidId(tenancyId) && isAllowedAttachmentFile();
+    }
+
+    // Meter reading photos scoped to reading/unit/tenancy
+    match /landlords/{landlordId}/readings/{readingScopeId}/{fileName} {
+      allow read, delete: if isLandlord(landlordId) && isValidId(readingScopeId);
+      allow write: if isLandlord(landlordId) && isValidId(readingScopeId) && isAllowedAttachmentFile();
+    }
+
+    // Payment proofs & UPI screenshots scoped to payment
+    match /landlords/{landlordId}/payments/{paymentId}/proofs/{fileName} {
+      allow read, delete: if isLandlord(landlordId) && isValidId(paymentId);
+      allow write: if isLandlord(landlordId) && isValidId(paymentId) && isAllowedAttachmentFile();
+    }
+
+    // Generated Bill PDFs scoped to bill
+    match /landlords/{landlordId}/bills/{billId}/{fileName} {
+      allow read, delete: if isLandlord(landlordId) && isValidId(billId);
+      allow write: if isLandlord(landlordId) && isValidId(billId) && isAllowedAttachmentFile();
+    }
+
+    // Generated Payment Receipt PDFs scoped to receipt
+    match /landlords/{landlordId}/receipts/{receiptId}/{fileName} {
+      allow read, delete: if isLandlord(landlordId) && isValidId(receiptId);
+      allow write: if isLandlord(landlordId) && isValidId(receiptId) && isAllowedAttachmentFile();
+    }
+
+    // Landlord profile avatar & uncategorized private attachments
+    match /landlords/{landlordId}/profile/{fileName} {
+      allow read, delete: if isLandlord(landlordId);
+      allow write: if isLandlord(landlordId) && isAllowedAttachmentFile();
+    }
+
+    match /landlords/{landlordId}/other/{fileName} {
+      allow read, delete: if isLandlord(landlordId);
+      allow write: if isLandlord(landlordId) && isAllowedAttachmentFile();
+    }
+
+    // Complete ZIP / JSON backups
+    match /landlords/{landlordId}/backups/{fileName} {
+      allow read, delete: if isLandlord(landlordId);
+      allow write: if isLandlord(landlordId) && isAllowedBackupFile();
+    }
+
+    // Backward-compatible flat landlord category paths for legacy cloud objects
     match /landlords/{landlordId}/{category}/{fileName} {
-      allow read: if isLandlord(landlordId) &&
-                     category in [
-                       'properties', 'tenant-documents', 'agreements',
-                       'meter-readings', 'payment-proofs', 'bills',
-                       'receipts', 'backups'
-                     ];
+      allow read, delete: if isLandlord(landlordId) &&
+                             category in [
+                               'properties', 'tenant-documents', 'agreements',
+                               'meter-readings', 'payment-proofs', 'bills',
+                               'receipts', 'backups'
+                             ];
       allow write: if isLandlord(landlordId) &&
                       category in [
                         'properties', 'tenant-documents', 'agreements',
                         'meter-readings', 'payment-proofs', 'bills',
-                        'receipts', 'backups'
+                        'receipts'
                       ] &&
-                      isAllowedFile();
-      allow delete: if isLandlord(landlordId) &&
-                       category in ['properties', 'tenant-documents', 'agreements', 'backups'];
+                      isAllowedAttachmentFile();
     }
   }
 }
