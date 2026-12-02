@@ -685,4 +685,23 @@
     <string name="widget_quick_actions_label">RentBillBook त्वरित कार्य</string>
     <string name="widget_settings_cd">RentBillBook सेटिंग्स खोलें</string>
     <string name="widget_subtitle">किराया और उपयोगिता प्रबंधन</string>
+
+    <!-- Data & Sync / Auto Sync Setting -->
+    <string name="settings_section_data_sync">डेटा और सिंक</string>
+    <string name="auto_sync_title">स्वचालित सिंक</string>
+    <string name="auto_sync_description">आपका डेटा अपने आप क्लाउड के साथ सिंक होगा।</string>
+    <string name="auto_sync_status_enabled">चालू</string>
+    <string name="auto_sync_status_disabled">बंद</string>
+    <string name="auto_sync_enabled_feedback">स्वचालित सिंक चालू है। आपका डेटा अपने आप क्लाउड के साथ सिंक होता है।</string>
+    <string name="auto_sync_disabled_feedback">ऑटो सिंक बंद है। आपका डेटा इस डिवाइस पर स्थानीय रूप से सुरक्षित रखा जा रहा है।</string>
+    <string name="auto_sync_off_banner_message">ऑटो सिंक बंद है। आपका डेटा इस डिवाइस पर स्थानीय रूप से सुरक्षित रखा जा रहा है।</string>
+    <string name="auto_sync_pending_while_off_hint">आपके बदलाव स्थानीय रूप से सहेजे गए हैं। उन्हें क्लाउड के साथ सिंक करने के लिए स्वचालित सिंक चालू करें।</string>
+    <string name="auto_sync_changes_waiting">%1$d बदलाव सिंक होने की प्रतीक्षा में हैं।</string>
+    <string name="sync_paused">सिंक रुका हुआ</string>
+    <string name="dialog_turn_off_auto_sync_title">स्वचालित सिंक बंद करें?</string>
+    <string name="dialog_turn_off_auto_sync_message">आपका डेटा इस डिवाइस पर सहेजा जाता रहेगा, लेकिन स्वचालित क्लाउड सिंक रुक जाएगा। लंबित बदलाव स्थानीय रूप से सुरक्षित रहेंगे।</string>
+    <string name="action_turn_off">बंद करें</string>
+    <string name="auto_sync_reenabled_pending_msg">आपके लंबित स्थानीय बदलाव अब आपके Firebase खाते के साथ सिंक हो सकते हैं।</string>
+    <string name="dialog_manual_sync_while_off_title">लंबित बदलाव अभी सिंक करें?</string>
+    <string name="dialog_manual_sync_while_off_message">स्वचालित सिंक अभी बंद है। मैन्युअल सिंक आपके लंबित स्थानीय रिकॉर्ड Firebase को भेजेगा, और स्वचालित सिंक बंद ही रहेगा।</string>
 </resources>

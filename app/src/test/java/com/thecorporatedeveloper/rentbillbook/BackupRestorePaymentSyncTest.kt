@@ -600,8 +600,8 @@ class BackupRestorePaymentSyncTest {
         assertEquals("NEEDS_ATTENTION", conflictRow!!.syncStatus)
         // Integer-paise MoneyFormatter formatting (no floating-point ₹5000.0)
         assertTrue("Expected formatted ₹5,000 in: ${conflictRow.lastError}", conflictRow.lastError!!.contains("₹5,000"))
-        assertTrue("Expected formatted ₹0 in: ${conflictRow.lastError}", conflictRow.lastError!!.contains("₹0"))
-        assertFalse("Must not contain floating point .0: ${conflictRow.lastError}", conflictRow.lastError!!.contains("5000.0"))
+        assertTrue("Expected formatted ₹0 in: ${conflictRow.lastError}", conflictRow.lastError.contains("₹0"))
+        assertFalse("Must not contain floating point .0: ${conflictRow.lastError}", conflictRow.lastError.contains("5000.0"))
     }
 
     @Test
@@ -832,5 +832,81 @@ class BackupRestorePaymentSyncTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sync_status_banner").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithText("Multi-device conflict", substring = true).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun autoSyncScenarios_defaultOn_disablePausesSync_reenableSyncsSafely_manualSyncAndBackupRestore() = runBlocking {
+        // Scenario A: Auto Sync is ON by default
+        assertTrue("Auto Sync must be ON by default", securityManager.isAutoSyncEnabled())
+        repository.ensureLandlordProfileAndDevice(uid, "Owner", "owner@rentbillbook.app")
+        val propA = repository.saveProperty(uid, null, "Sunrise Heights", "MG Road", "Apartment", 4, 2, null, null).getOrThrow()
+        syncService.syncAll(uid, deviceId)
+        assertTrue("Property created while Auto Sync ON must sync to Firestore", propA.propertyId in gateway.docsIn(uid, "properties").keys)
+
+        // Scenario B: Switch Auto Sync OFF -> local CRUD saves in Room & SyncQueue, zero Firestore uploads
+        repository.setAutoSyncEnabled(uid, false)
+        assertFalse("Auto Sync must be persisted as OFF", securityManager.isAutoSyncEnabled())
+
+        val propB = repository.saveProperty(uid, null, "Lotus Residency", "Station Road", "Apartment", 2, 1, null, null).getOrThrow()
+        val unitB = repository.saveUnit(uid, null, propB.propertyId, "Room 101", "ROOM", "1", 500_000L, 1000L, false, null, null).getOrThrow()
+        val tenantB = repository.saveTenant(uid, null, "Amit Sharma", "9876543210", "INDIVIDUAL", 2, null, null).getOrThrow()
+        val tenancyB = repository.createTenancy(
+            uid, propB.propertyId, unitB.unitId, tenantB.tenantId,
+            "2026-10-01", 500_000L, 1000L, 0L, 0L, null, "UNPAID", null
+        ).getOrThrow()
+        val billB = repository.generateIndividualBillForPeriod(uid, tenancyB.tenancyId, "2026-10-01", "2026-11-01", null).getOrThrow()
+        val (payB, _) = repository.recordPayment(
+            uid, billB.billId, 500_000L, "UPI", "2026-10-05", "UTR-OFF-1", "Paid while Auto Sync OFF", "idem_off_1"
+        ).getOrThrow()
+
+        // Verify all records exist locally in Room
+        assertNotNull(db.propertyUnitDao().getProperty(uid, propB.propertyId))
+        assertNotNull(db.billingPaymentDao().getBill(uid, billB.billId))
+        assertNotNull(db.billingPaymentDao().getPayment(uid, payB.paymentId))
+
+        // Attempt automatic sync entry points -> must be skipped while Auto Sync is OFF
+        val skippedRes = repository.syncNow(uid, allowWhenAutoSyncDisabled = false).getOrThrow()
+        assertEquals(0, skippedRes)
+        assertFalse("Property created while Auto Sync OFF must not auto-upload", propB.propertyId in gateway.docsIn(uid, "properties").keys)
+        assertFalse("Bill created while Auto Sync OFF must not auto-upload", billB.billId in gateway.docsIn(uid, "bills").keys)
+        assertFalse("Payment created while Auto Sync OFF must not auto-upload", payB.paymentId in gateway.docsIn(uid, "payments").keys)
+
+        // Pending queue items must remain preserved (not deleted and not marked SYNCED)
+        val pendingWhileOff = db.documentNotificationSyncDao().getReconcilableSyncItems(uid)
+        assertTrue("Pending queue items must be retained while Auto Sync is OFF", pendingWhileOff.isNotEmpty())
+
+        // Scenario F: Create complete ZIP backup and restore while Auto Sync is OFF
+        val backupReport = repository.createCompleteZipBackup(uid, recordTimestamp = true).getOrThrow()
+        val inspection = repository.inspectAnyBackupBytes(uid, backupReport.fileName, backupReport.zipFile.readBytes()).getOrThrow()
+        repository.restoreFromInspectedBackup(
+            landlordId = uid,
+            inspection = inspection,
+            mode = RestoreMode.MERGE_KEEP_EXISTING,
+            confirmOverwrite = false
+        ).getOrThrow()
+        assertFalse("Auto Sync preference must remain OFF after backup restore", securityManager.isAutoSyncEnabled())
+        assertFalse("No automatic Firestore sync must run during restore while Auto Sync is OFF", propB.propertyId in gateway.docsIn(uid, "properties").keys)
+
+        // Scenario C: Switch Auto Sync ON again -> pending records synchronize in dependency-aware order without duplicates
+        repository.setAutoSyncEnabled(uid, true)
+        assertTrue("Auto Sync must be ON after re-enabling", securityManager.isAutoSyncEnabled())
+        val syncedCount = repository.syncNow(uid).getOrThrow()
+        assertTrue("Pending items must process when Auto Sync is re-enabled", syncedCount > 0)
+        assertTrue(propB.propertyId in gateway.docsIn(uid, "properties").keys)
+        assertTrue(unitB.unitId in gateway.docsIn(uid, "units").keys)
+        assertTrue(tenantB.tenantId in gateway.docsIn(uid, "tenants").keys)
+        assertTrue(tenancyB.tenancyId in gateway.docsIn(uid, "tenancies").keys)
+        assertTrue(billB.billId in gateway.docsIn(uid, "bills").keys)
+        assertTrue(payB.paymentId in gateway.docsIn(uid, "payments").keys)
+        assertEquals(0, db.documentNotificationSyncDao().getReconcilableSyncItems(uid).size)
+
+        // Scenario E: Manual Sync when Auto Sync is OFF only runs when allowWhenAutoSyncDisabled = true
+        repository.setAutoSyncEnabled(uid, false)
+        val propManual = repository.saveProperty(uid, null, "Manual Sync Villa", "Hill Road", "House", 1, 1, null, null).getOrThrow()
+        repository.syncNow(uid, allowWhenAutoSyncDisabled = false).getOrThrow()
+        assertFalse(propManual.propertyId in gateway.docsIn(uid, "properties").keys)
+        repository.syncNow(uid, allowWhenAutoSyncDisabled = true).getOrThrow()
+        assertTrue("Explicit manual Sync Now must upload pending records while keeping Auto Sync OFF", propManual.propertyId in gateway.docsIn(uid, "properties").keys)
+        assertFalse("Auto Sync must remain OFF after one-time manual sync", securityManager.isAutoSyncEnabled())
     }
 }

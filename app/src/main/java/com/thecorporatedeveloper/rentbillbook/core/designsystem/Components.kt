@@ -710,16 +710,67 @@ fun SyncStatusBanner(
     onSyncNow: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var showManualSyncConfirmDialog by remember { mutableStateOf(false) }
+
     val (bg, fg, icon, label) = when (syncSummary.state) {
-        SyncStateLabel.SYNCED -> Quad(SoftGreenSurface, StatusGreen, Icons.Filled.CloudDone, stringResource(R.string.sync_synced))
-        SyncStateLabel.PENDING_SYNC -> Quad(SoftOrangeSurface, StatusOrange, Icons.Filled.CloudSync, "${stringResource(R.string.sync_pending)} (${syncSummary.pendingCount})")
-        SyncStateLabel.SYNC_FAILED -> Quad(SoftRedSurface, StatusRed, Icons.Filled.CloudOff, "${stringResource(R.string.sync_failed)} (${syncSummary.failedCount})")
-        SyncStateLabel.NEEDS_ATTENTION -> Quad(SoftRedSurface, StatusRed, Icons.Filled.Warning, "${stringResource(R.string.sync_attention)} (${syncSummary.attentionCount})")
+        SyncStateLabel.SYNCED -> Quad(
+            SoftGreenSurface,
+            StatusGreen,
+            Icons.Filled.CloudDone,
+            stringResource(R.string.sync_synced)
+        )
+        SyncStateLabel.PENDING_SYNC -> Quad(
+            SoftOrangeSurface,
+            StatusOrange,
+            Icons.Filled.CloudSync,
+            "${stringResource(R.string.sync_pending)} (${syncSummary.pendingCount})"
+        )
+        SyncStateLabel.SYNC_PAUSED -> Quad(
+            SoftOrangeSurface,
+            StatusOrange,
+            Icons.Filled.CloudOff,
+            if (syncSummary.pendingCount > 0) {
+                "${stringResource(R.string.sync_paused)} (${syncSummary.pendingCount})"
+            } else {
+                stringResource(R.string.sync_paused)
+            }
+        )
+        SyncStateLabel.SYNC_FAILED -> Quad(
+            SoftRedSurface,
+            StatusRed,
+            Icons.Filled.CloudOff,
+            "${stringResource(R.string.sync_failed)} (${syncSummary.failedCount})"
+        )
+        SyncStateLabel.NEEDS_ATTENTION -> Quad(
+            SoftRedSurface,
+            StatusRed,
+            Icons.Filled.Warning,
+            "${stringResource(R.string.sync_attention)} (${syncSummary.attentionCount})"
+        )
     }
+
+    val subtitleText = when {
+        syncSummary.state == SyncStateLabel.SYNC_PAUSED -> buildString {
+            append(stringResource(R.string.auto_sync_off_banner_message))
+            if (syncSummary.pendingCount > 0) {
+                append(" ")
+                append(stringResource(R.string.auto_sync_changes_waiting, syncSummary.pendingCount))
+            }
+        }
+        !syncSummary.lastError.isNullOrBlank() -> syncSummary.lastError
+        else -> null
+    }
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onSyncNow)
+            .clickable {
+                if (!syncSummary.autoSyncEnabled) {
+                    showManualSyncConfirmDialog = true
+                } else {
+                    onSyncNow()
+                }
+            }
             .testTag("sync_status_banner"),
         shape = RoundedCornerShape(12.dp),
         color = bg
@@ -734,11 +785,18 @@ fun SyncStatusBanner(
                 Spacer(Modifier.width(8.dp))
                 Column {
                     Text(label, style = MaterialTheme.typography.labelMedium, color = fg, fontWeight = FontWeight.SemiBold)
-                    if (!syncSummary.lastError.isNullOrBlank()) {
-                        Text(syncSummary.lastError, style = MaterialTheme.typography.bodySmall, color = fg, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (!subtitleText.isNullOrBlank()) {
+                        Text(
+                            text = subtitleText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = fg,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
+            Spacer(Modifier.width(8.dp))
             Text(
                 text = stringResource(R.string.sync_now),
                 style = MaterialTheme.typography.labelSmall,
@@ -746,6 +804,57 @@ fun SyncStatusBanner(
                 fontWeight = FontWeight.Bold
             )
         }
+    }
+
+    if (showManualSyncConfirmDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showManualSyncConfirmDialog = false },
+            modifier = Modifier.testTag("manual_sync_confirm_dialog"),
+            title = {
+                Text(
+                    text = stringResource(R.string.dialog_manual_sync_while_off_title),
+                    fontWeight = FontWeight.Bold,
+                    color = NavyPrimary
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = stringResource(R.string.dialog_manual_sync_while_off_message),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextPrimary
+                    )
+                    if (syncSummary.pendingCount > 0) {
+                        Text(
+                            text = stringResource(R.string.auto_sync_changes_waiting, syncSummary.pendingCount),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = StatusOrange,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showManualSyncConfirmDialog = false
+                        onSyncNow()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
+                    modifier = Modifier.testTag("manual_sync_confirm_button")
+                ) {
+                    Text(stringResource(R.string.sync_now))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showManualSyncConfirmDialog = false },
+                    modifier = Modifier.testTag("manual_sync_cancel_button")
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
     }
 }
 

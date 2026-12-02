@@ -459,9 +459,29 @@ class RentBillBookRepository(
         return Result.success(Unit)
     }
 
-    suspend fun syncNow(landlordId: String): Result<Int> {
+    suspend fun setAutoSyncEnabled(landlordId: String, enabled: Boolean) {
+        securityManager.setAutoSyncEnabled(enabled)
+        if (enabled) {
+            SyncWorker.schedulePeriodic(context, landlordId)
+            SyncWorker.enqueueNow(context, landlordId)
+        } else {
+            SyncWorker.cancelAllScheduledSync(context)
+        }
+    }
+
+    suspend fun syncNow(
+        landlordId: String,
+        allowWhenAutoSyncDisabled: Boolean = false
+    ): Result<Int> {
+        if (!allowWhenAutoSyncDisabled && !securityManager.isAutoSyncEnabled()) {
+            return Result.success(0)
+        }
         val deviceId = securityManager.getOrCreateDeviceId()
-        val res = syncService.syncAll(landlordId, deviceId)
+        val res = syncService.syncAll(
+            landlordId = landlordId,
+            deviceId = deviceId,
+            allowWhenAutoSyncDisabled = allowWhenAutoSyncDisabled
+        )
         reconcileAndProcessReminders(landlordId, emitDueNotifications = false)
         return res
     }
@@ -473,7 +493,13 @@ class RentBillBookRepository(
      *    without altering amounts or original IDs.
      * 3. Running authoritative dependency-ordered Firestore reconciliation.
      */
-    suspend fun repairAndReconcilePaymentSync(landlordId: String): Result<Int> {
+    suspend fun repairAndReconcilePaymentSync(
+        landlordId: String,
+        allowWhenAutoSyncDisabled: Boolean = false
+    ): Result<Int> {
+        if (!allowWhenAutoSyncDisabled && !securityManager.isAutoSyncEnabled()) {
+            return Result.success(0)
+        }
         // Step 1: Create local safety backup prior to repairing sync state
         runCatching {
             backupZipManager.createCompleteZipBackup(
@@ -482,7 +508,11 @@ class RentBillBookRepository(
             )
         }
         val deviceId = securityManager.getOrCreateDeviceId()
-        val res = syncService.repairAndReconcileFinancialSync(landlordId, deviceId)
+        val res = syncService.repairAndReconcileFinancialSync(
+            landlordId = landlordId,
+            deviceId = deviceId,
+            allowWhenAutoSyncDisabled = allowWhenAutoSyncDisabled
+        )
         reconcileAndProcessReminders(landlordId, emitDueNotifications = false)
         return res
     }
@@ -3158,7 +3188,9 @@ class RentBillBookRepository(
             onReconcileReminders = { reconcileAndProcessReminders(landlordId, emitDueNotifications = false) },
             onProgress = onProgress
         ).onSuccess {
-            SyncWorker.enqueueNow(context, landlordId)
+            if (securityManager.isAutoSyncEnabled()) {
+                SyncWorker.enqueueNow(context, landlordId)
+            }
         }
     }
 

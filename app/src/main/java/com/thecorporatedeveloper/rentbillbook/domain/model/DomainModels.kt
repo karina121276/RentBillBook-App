@@ -71,6 +71,7 @@ enum class PaymentMethod(val label: String) {
 enum class SyncStateLabel {
     SYNCED,
     PENDING_SYNC,
+    SYNC_PAUSED,
     SYNC_FAILED,
     NEEDS_ATTENTION
 }
@@ -93,6 +94,7 @@ data class DashboardSummary(
 
 data class SyncSummary(
     val state: SyncStateLabel = SyncStateLabel.SYNCED,
+    val autoSyncEnabled: Boolean = true,
     val pendingCount: Int = 0,
     val failedCount: Int = 0,
     val attentionCount: Int = 0,

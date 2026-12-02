@@ -697,4 +697,23 @@
     <string name="label_electricity_charges">Electricity Charges</string>
     <string name="cd_save_pdf">Save PDF</string>
     <string name="dialog_select_property_title">Select Property</string>
+
+    <!-- Data & Sync / Auto Sync Setting -->
+    <string name="settings_section_data_sync">Data &amp; Sync</string>
+    <string name="auto_sync_title">Auto Sync</string>
+    <string name="auto_sync_description">Automatically sync your properties, tenants, bills and payments with the cloud.</string>
+    <string name="auto_sync_status_enabled">Enabled</string>
+    <string name="auto_sync_status_disabled">Disabled</string>
+    <string name="auto_sync_enabled_feedback">Auto Sync is enabled. Your data automatically syncs with the cloud.</string>
+    <string name="auto_sync_disabled_feedback">Auto Sync is disabled. Your data is saved locally on this device.</string>
+    <string name="auto_sync_off_banner_message">Auto Sync is OFF. Your data is being saved on this device.</string>
+    <string name="auto_sync_pending_while_off_hint">Your changes are saved locally. Enable Auto Sync to synchronize them with the cloud.</string>
+    <string name="auto_sync_changes_waiting">%1$d changes waiting to sync.</string>
+    <string name="sync_paused">Sync Paused</string>
+    <string name="dialog_turn_off_auto_sync_title">Turn Off Auto Sync?</string>
+    <string name="dialog_turn_off_auto_sync_message">Your data will continue to be saved on this device, but automatic cloud synchronization will stop. Pending changes will remain stored locally.</string>
+    <string name="action_turn_off">Turn Off</string>
+    <string name="auto_sync_reenabled_pending_msg">Your pending local changes can now synchronize with your Firebase account.</string>
+    <string name="dialog_manual_sync_while_off_title">Sync Pending Changes Now?</string>
+    <string name="dialog_manual_sync_while_off_message">Auto Sync is currently OFF. Manual synchronization will send your pending local records to Firebase without turning Auto Sync on.</string>
 </resources>

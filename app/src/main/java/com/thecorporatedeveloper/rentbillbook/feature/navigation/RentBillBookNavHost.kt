@@ -388,7 +388,7 @@ fun RentBillBookNavHost(
                         onOpenPaymentDetail = { paymentId -> safeNavigate(Routes.paymentDetails(paymentId)) },
                         onOpenReadingDetail = { readingId -> safeNavigate(Routes.readingDetails(readingId)) },
                         onOpenElectricityReadings = { safeNavigate(Routes.electricityReadings()) },
-                        onSyncNow = { viewModel.triggerSync(showFeedback = true) }
+                        onSyncNow = { viewModel.triggerSync(showFeedback = true, allowWhenAutoSyncDisabled = true) }
                     )
                 }
 

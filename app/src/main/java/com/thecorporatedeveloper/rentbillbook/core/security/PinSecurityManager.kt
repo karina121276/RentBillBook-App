@@ -39,6 +39,7 @@ data class SecurityPreferences(
     val autoLockMinutes: Int = 1,
     val languageCode: String = "en",
     val notificationsEnabled: Boolean = true,
+    val autoSyncEnabled: Boolean = true,
     val permissionsPromptCompleted: Boolean = false,
     val lastBackupEpochMs: Long = 0L,
     val deviceId: String = "",
@@ -68,6 +69,7 @@ class PinSecurityManager(private val context: Context) {
         val AUTO_LOCK_MINUTES = intPreferencesKey("auto_lock_minutes")
         val LANGUAGE_CODE = stringPreferencesKey("language_code")
         val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
+        val AUTO_SYNC_ENABLED = booleanPreferencesKey("auto_sync_enabled")
         val PERMISSIONS_PROMPT_COMPLETED = booleanPreferencesKey("permissions_prompt_completed")
         val LAST_BACKUP_MS = longPreferencesKey("last_backup_ms")
         val DEVICE_ID = stringPreferencesKey("device_id")
@@ -113,6 +115,7 @@ class PinSecurityManager(private val context: Context) {
             autoLockMinutes = prefs[Keys.AUTO_LOCK_MINUTES] ?: 1,
             languageCode = prefs[Keys.LANGUAGE_CODE] ?: "en",
             notificationsEnabled = prefs[Keys.NOTIFICATIONS_ENABLED] ?: true,
+            autoSyncEnabled = prefs[Keys.AUTO_SYNC_ENABLED] ?: true,
             permissionsPromptCompleted = prefs[Keys.PERMISSIONS_PROMPT_COMPLETED] ?: false,
             lastBackupEpochMs = prefs[Keys.LAST_BACKUP_MS] ?: 0L,
             deviceId = prefs[Keys.DEVICE_ID] ?: "",
@@ -239,6 +242,14 @@ class PinSecurityManager(private val context: Context) {
 
     suspend fun setNotificationsEnabled(enabled: Boolean) {
         context.securityDataStore.edit { it[Keys.NOTIFICATIONS_ENABLED] = enabled }
+    }
+
+    suspend fun isAutoSyncEnabled(): Boolean {
+        return context.securityDataStore.data.first()[Keys.AUTO_SYNC_ENABLED] ?: true
+    }
+
+    suspend fun setAutoSyncEnabled(enabled: Boolean) {
+        context.securityDataStore.edit { it[Keys.AUTO_SYNC_ENABLED] = enabled }
     }
 
     suspend fun markPermissionsPromptCompleted() {

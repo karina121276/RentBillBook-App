@@ -87,35 +87,6 @@ import com.thecorporatedeveloper.rentbillbook.ui.theme.TextPrimary
 import com.thecorporatedeveloper.rentbillbook.ui.theme.TextSecondary
 import org.json.JSONObject
 
-/**
- * Formats an electricity charge label from actual line items or bill calculation snapshot,
- * e.g. "Electricity (45 Units × ₹12)" when consumption and rate are known.
- */
-internal fun formatBillElectricityLabel(
-    bill: BillEntity,
-    lineItems: List<BillLineItemEntity>
-): String {
-    val elecItem = lineItems.firstOrNull { it.itemType == "ELECTRICITY" }
-    if (elecItem != null) {
-        if (elecItem.quantity > 0L && elecItem.unitRatePaise > 0L) {
-            return "Electricity (${elecItem.quantity} Units × ${MoneyFormatter.formatRupees(elecItem.unitRatePaise)})"
-        }
-        return elecItem.description
-    }
-    val snap = bill.calculationSnapshot
-    if (!snap.isNullOrBlank()) {
-        runCatching {
-            val json = JSONObject(snap)
-            val units = json.optLong("unitsConsumed", -1L)
-            val rate = json.optLong("electricityRatePaise", -1L)
-            if (units > 0L && rate > 0L) {
-                return "Electricity ($units Units × ${MoneyFormatter.formatRupees(rate)})"
-            }
-        }
-    }
-    return "Electricity"
-}
-
 @Composable
 internal fun localizedBillElectricityLabel(
     bill: BillEntity,

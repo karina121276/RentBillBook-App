@@ -232,10 +232,16 @@ private fun RentBillBookRoot(
     }
 
     // Schedule periodic WorkManager background sync & monthly reminders whenever authenticated
-    LaunchedEffect(authUser?.uid) {
+    LaunchedEffect(authUser?.uid, securityPrefs.autoSyncEnabled, securityPrefsLoaded) {
         val uid = authUser?.uid
         if (!uid.isNullOrBlank()) {
-            SyncWorker.schedulePeriodic(context, uid)
+            if (securityPrefsLoaded) {
+                if (securityPrefs.autoSyncEnabled) {
+                    SyncWorker.schedulePeriodic(context, uid)
+                } else {
+                    SyncWorker.cancelAllScheduledSync(context)
+                }
+            }
             MonthlyReminderScheduler.saveActiveLandlordId(context, uid)
             container.repository.reconcileAndProcessReminders(uid, emitDueNotifications = false)
         } else {

@@ -202,19 +202,24 @@ class RentBillBookViewModel(
             val pending = p4.queue.count { it.syncStatus == "PENDING_SYNC" }
             val failed = p4.queue.count { it.syncStatus == "SYNC_FAILED" }
             val attention = p4.queue.count { it.syncStatus == "NEEDS_ATTENTION" }
+            val autoSyncOn = p4.prefs.autoSyncEnabled
+            // When Auto Sync is OFF, queued/retried items are paused rather than shown as failed
+            val pausedPendingCount = if (!autoSyncOn) pending + failed else pending
+            val effectiveFailedCount = if (!autoSyncOn) 0 else failed
             val lastErr = when {
                 attention > 0 -> p4.queue.lastOrNull {
                     it.syncStatus == "NEEDS_ATTENTION" && !it.lastError.isNullOrBlank()
                 }?.lastError
-                failed > 0 -> p4.queue.lastOrNull {
+                effectiveFailedCount > 0 -> p4.queue.lastOrNull {
                     it.syncStatus == "SYNC_FAILED" && !it.lastError.isNullOrBlank()
                 }?.lastError
                 else -> null
             }
             val syncStateLabel = when {
+                !autoSyncOn -> SyncStateLabel.SYNC_PAUSED
                 attention > 0 -> SyncStateLabel.NEEDS_ATTENTION
-                failed > 0 -> SyncStateLabel.SYNC_FAILED
-                pending > 0 -> SyncStateLabel.PENDING_SYNC
+                effectiveFailedCount > 0 -> SyncStateLabel.SYNC_FAILED
+                pausedPendingCount > 0 -> SyncStateLabel.PENDING_SYNC
                 else -> SyncStateLabel.SYNCED
             }
             val currentDev = p1.devices.firstOrNull { it.deviceId == p4.prefs.deviceId }
@@ -241,8 +246,9 @@ class RentBillBookViewModel(
                 dashboard = dashboard,
                 syncSummary = SyncSummary(
                     state = syncStateLabel,
-                    pendingCount = pending,
-                    failedCount = failed,
+                    autoSyncEnabled = autoSyncOn,
+                    pendingCount = pausedPendingCount,
+                    failedCount = effectiveFailedCount,
                     attentionCount = attention,
                     lastSyncEpochMs = currentDev?.lastSuccessfulSyncAt ?: 0L,
                     lastError = lastErr
@@ -273,7 +279,9 @@ class RentBillBookViewModel(
     init {
         viewModelScope.launch {
             repository.ensureLandlordProfileAndDevice(landlordId, landlordDisplayName, landlordEmail)
-            triggerSync()
+            if (securityManager.isAutoSyncEnabled()) {
+                triggerSync()
+            }
         }
     }
 
@@ -285,20 +293,42 @@ class RentBillBookViewModel(
         _snackbarMessage.value = null
     }
 
-    fun triggerSync(showFeedback: Boolean = false) {
+    fun setAutoSyncEnabled(enabled: Boolean, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.setAutoSyncEnabled(landlordId, enabled)
+            if (enabled) {
+                triggerSync(showFeedback = false)
+            }
+            onDone()
+        }
+    }
+
+    fun triggerSync(
+        showFeedback: Boolean = false,
+        allowWhenAutoSyncDisabled: Boolean = false
+    ) {
         viewModelScope.launch {
             if (_isSyncing.value) return@launch
+            if (!allowWhenAutoSyncDisabled && !securityManager.isAutoSyncEnabled()) {
+                return@launch
+            }
             _isSyncing.value = true
             val currentState = uiState.value
-            val needsRepairPass = showFeedback && (
+            val needsRepairPass = (showFeedback || allowWhenAutoSyncDisabled) && (
                 currentState.syncSummary.attentionCount > 0 ||
                     currentState.payments.any { it.syncStatus != "SYNCED" }
                 )
             val res = withContext(Dispatchers.IO) {
                 if (needsRepairPass) {
-                    repository.repairAndReconcilePaymentSync(landlordId)
+                    repository.repairAndReconcilePaymentSync(
+                        landlordId = landlordId,
+                        allowWhenAutoSyncDisabled = allowWhenAutoSyncDisabled
+                    )
                 } else {
-                    repository.syncNow(landlordId)
+                    repository.syncNow(
+                        landlordId = landlordId,
+                        allowWhenAutoSyncDisabled = allowWhenAutoSyncDisabled
+                    )
                 }
             }
             _isSyncing.value = false
@@ -316,7 +346,7 @@ class RentBillBookViewModel(
                                 ?: "check your internet connection and retry."
                             showMessage("Sync incomplete (${summary.failedCount} failed): $reason")
                         }
-                        summary.pendingCount > 0 -> {
+                        summary.pendingCount > 0 && summary.autoSyncEnabled -> {
                             showMessage("Sync in progress (${summary.pendingCount} pending).")
                         }
                         else -> {

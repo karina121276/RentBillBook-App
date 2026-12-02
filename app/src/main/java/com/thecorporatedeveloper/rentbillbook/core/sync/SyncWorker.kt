@@ -24,8 +24,14 @@ class SyncWorker(
     override suspend fun doWork(): Result {
         val landlordId = inputData.getString(KEY_LANDLORD_ID) ?: return Result.success()
         val app = applicationContext as? RentBillBookApp ?: return Result.failure()
+        if (!app.container.pinSecurityManager.isAutoSyncEnabled()) {
+            return Result.success()
+        }
         val deviceId = app.container.pinSecurityManager.getOrCreateDeviceId()
         val syncResult = app.container.syncService.syncAll(landlordId, deviceId)
+        if (!app.container.pinSecurityManager.isAutoSyncEnabled()) {
+            return Result.success()
+        }
         return when {
             syncResult.isSuccess -> {
                 runCatching {
@@ -34,9 +40,10 @@ class SyncWorker(
                         emitDueNotifications = false
                     )
                 }
-                // Schedule exponential backoff retry if any attachment upload or queue item still failed
+                // Schedule exponential backoff retry if any queue item still failed while Auto Sync is ON
                 val stillHasPending = runCatching {
-                    app.container.syncService.hasPendingOrFailedWork(landlordId)
+                    app.container.pinSecurityManager.isAutoSyncEnabled() &&
+                        app.container.syncService.hasPendingOrFailedWork(landlordId)
                 }.getOrDefault(false)
                 if (stillHasPending && runAttemptCount < MAX_BACKOFF_ATTEMPTS) {
                     Result.retry()
@@ -59,6 +66,13 @@ class SyncWorker(
 
         fun enqueueNow(context: Context, landlordId: String) {
             try {
+                val app = context.applicationContext as? RentBillBookApp
+                if (app != null) {
+                    val enabled = kotlinx.coroutines.runBlocking {
+                        app.container.pinSecurityManager.isAutoSyncEnabled()
+                    }
+                    if (!enabled) return
+                }
                 val constraints = Constraints.Builder()
                     .setRequiredNetworkType(NetworkType.CONNECTED)
                     .build()
@@ -79,6 +93,16 @@ class SyncWorker(
 
         fun schedulePeriodic(context: Context, landlordId: String) {
             try {
+                val app = context.applicationContext as? RentBillBookApp
+                if (app != null) {
+                    val enabled = kotlinx.coroutines.runBlocking {
+                        app.container.pinSecurityManager.isAutoSyncEnabled()
+                    }
+                    if (!enabled) {
+                        cancelAllScheduledSync(context)
+                        return
+                    }
+                }
                 val constraints = Constraints.Builder()
                     .setRequiredNetworkType(NetworkType.CONNECTED)
                     .build()
@@ -92,6 +116,16 @@ class SyncWorker(
                     ExistingPeriodicWorkPolicy.KEEP,
                     req
                 )
+            } catch (_: Exception) {
+                // Safe no-op in unit test contexts
+            }
+        }
+
+        fun cancelAllScheduledSync(context: Context) {
+            try {
+                val wm = WorkManager.getInstance(context)
+                wm.cancelUniqueWork(UNIQUE_ONE_TIME)
+                wm.cancelUniqueWork(UNIQUE_PERIODIC)
             } catch (_: Exception) {
                 // Safe no-op in unit test contexts
             }

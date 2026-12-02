@@ -98,12 +98,31 @@ class FirestoreSyncService(
     }
 
     /**
+     * Centralized synchronization eligibility check: returns true if automatic Firestore
+     * synchronization is currently enabled (defaults to true when no securityManager is provided).
+     */
+    suspend fun isAutoSyncEligible(): Boolean {
+        return securityManager?.isAutoSyncEnabled() ?: true
+    }
+
+    /**
      * Processes all pending, failed, and reconcilable conflict items in strict dependency order,
      * verifies parent dependencies and authoritative server balances in integer paise,
      * and pulls remote updates from Firestore.
+     *
+     * When [allowWhenAutoSyncDisabled] is false (the default for all automatic entry points),
+     * synchronization is skipped immediately if Auto Sync is OFF, and any running loop stops
+     * scheduling further operations if Auto Sync is switched OFF mid-run.
      */
-    suspend fun syncAll(landlordId: String, deviceId: String): Result<Int> = syncMutex.withLock {
+    suspend fun syncAll(
+        landlordId: String,
+        deviceId: String,
+        allowWhenAutoSyncDisabled: Boolean = false
+    ): Result<Int> = syncMutex.withLock {
         return@withLock try {
+            if (!allowWhenAutoSyncDisabled && !isAutoSyncEligible()) {
+                return@withLock Result.success(0)
+            }
             requireLandlordUid(landlordId)
             if (isDeviceRevoked(landlordId, deviceId)) {
                 localDb.landlordDao().revokeDevice(landlordId, deviceId)
@@ -133,6 +152,12 @@ class FirestoreSyncService(
             val resolvedAllocationIdsThisPass = HashSet<String>()
 
             for (item in orderedQueue) {
+                // Race-condition guard: if Auto Sync was switched OFF while a sync job is running,
+                // stop starting additional uploads immediately while keeping remaining items queued.
+                if (!allowWhenAutoSyncDisabled && !isAutoSyncEligible()) {
+                    return@withLock Result.success(processedCount)
+                }
+
                 if (item.entityType == "PAYMENT_ALLOCATION" &&
                     item.operationType == "CREATE" &&
                     item.entityId in resolvedAllocationIdsThisPass
@@ -187,6 +212,10 @@ class FirestoreSyncService(
                 }
             }
 
+            if (!allowWhenAutoSyncDisabled && !isAutoSyncEligible()) {
+                return@withLock Result.success(processedCount)
+            }
+
             pullRemoteChanges(landlordId)
 
             // Update device lastSuccessfulSyncAt on server and locally
@@ -232,8 +261,15 @@ class FirestoreSyncService(
      * that exist in Room but are missing on Firestore or stuck in NEEDS_ATTENTION / PENDING_SYNC.
      * Never deletes or modifies payment amounts or original IDs.
      */
-    suspend fun repairAndReconcileFinancialSync(landlordId: String, deviceId: String): Result<Int> {
+    suspend fun repairAndReconcileFinancialSync(
+        landlordId: String,
+        deviceId: String,
+        allowWhenAutoSyncDisabled: Boolean = false
+    ): Result<Int> {
         return try {
+            if (!allowWhenAutoSyncDisabled && !isAutoSyncEligible()) {
+                return Result.success(0)
+            }
             requireLandlordUid(landlordId)
             val syncDao = localDb.documentNotificationSyncDao()
             val activeQueue = syncDao.getReconcilableSyncItems(landlordId)
@@ -347,7 +383,7 @@ class FirestoreSyncService(
                 }
             }
 
-            syncAll(landlordId, deviceId)
+            syncAll(landlordId, deviceId, allowWhenAutoSyncDisabled = allowWhenAutoSyncDisabled)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1681,9 +1717,9 @@ class FirestoreSyncService(
                         previousOutstandingPaise = d.getLong("previousOutstandingPaise") ?: 0L,
                         totalCurrentChargesPaise = d.getLong("totalCurrentChargesPaise") ?: 0L,
                         totalPayablePaise = d.getLong("totalPayablePaise") ?: 0L,
-                        totalPaidPaise = if (preserveLocalPaidSnapshot) localBill!!.totalPaidPaise else (d.getLong("totalPaidPaise") ?: 0L),
-                        remainingAmountPaise = if (preserveLocalPaidSnapshot) localBill!!.remainingAmountPaise else (d.getLong("remainingAmountPaise") ?: 0L),
-                        status = if (preserveLocalPaidSnapshot) localBill!!.status else (d.getString("status") ?: "NOT_PAID"),
+                        totalPaidPaise = if (preserveLocalPaidSnapshot) localBill.totalPaidPaise else (d.getLong("totalPaidPaise") ?: 0L),
+                        remainingAmountPaise = if (preserveLocalPaidSnapshot) localBill.remainingAmountPaise else (d.getLong("remainingAmountPaise") ?: 0L),
+                        status = if (preserveLocalPaidSnapshot) localBill.status else (d.getString("status") ?: "NOT_PAID"),
                         calculationSnapshot = d.getString("calculationSnapshot"),
                         correctionVersion = (d.getLong("correctionVersion") ?: 1L).toInt(),
                         createdAt = d.tsMillis("createdAt"),

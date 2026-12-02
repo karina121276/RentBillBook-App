@@ -14,8 +14,19 @@
 
 # Uncomment this to preserve the line number information for
 # debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+-keepattributes SourceFile,LineNumberTable
 
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
-#-renamesourcefileattribute SourceFile
+-renamesourcefileattribute SourceFile
+
+# Keep Room entities and DAOs
+-keep class * extends androidx.room.RoomDatabase
+-keep @androidx.room.Entity class * { *; }
+-keep @androidx.room.Dao class * { *; }
+
+# Keep domain models and backup manifest entries used in serialization / reflection
+-keep class com.thecorporatedeveloper.rentbillbook.domain.model.** { *; }
+-keep class com.thecorporatedeveloper.rentbillbook.core.backup.** { *; }
+-keep class com.thecorporatedeveloper.rentbillbook.core.database.** { *; }
+

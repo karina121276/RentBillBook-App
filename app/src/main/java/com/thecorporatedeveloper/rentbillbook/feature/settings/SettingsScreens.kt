@@ -31,6 +31,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Devices
@@ -50,6 +52,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -121,12 +125,20 @@ fun SettingsScreen(
     onLogout: () -> Unit
 ) {
     var showLogoutDialog by remember { mutableStateOf(false) }
+    var showTurnOffAutoSyncDialog by remember { mutableStateOf(false) }
+    var showReenableAutoSyncDialog by remember { mutableStateOf(false) }
     var showClearWarningDialog by remember { mutableStateOf(false) }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
     var deleteConfirmPhrase by remember { mutableStateOf("") }
     var deletePinInput by remember { mutableStateOf("") }
     var deleteErrorText by remember { mutableStateOf<String?>(null) }
     var isClearingData by remember { mutableStateOf(false) }
+
+    val autoSyncEnabled = state.securityPrefs.autoSyncEnabled
+    val pendingSyncCount = state.syncSummary.pendingCount
+    val autoSyncEnabledFeedbackMsg = stringResource(R.string.auto_sync_enabled_feedback)
+    val autoSyncDisabledFeedbackMsg = stringResource(R.string.auto_sync_disabled_feedback)
+    val autoSyncReenabledPendingMsg = stringResource(R.string.auto_sync_reenabled_pending_msg)
 
     val activeDeviceCount = state.devices.count { it.status == "ACTIVE" }.coerceAtLeast(
         if (state.devices.isEmpty()) 1 else 0
@@ -337,7 +349,124 @@ fun SettingsScreen(
                 )
             }
 
-            // 7. Backup, Restore & Export
+            // 7. Data & Sync Section (Auto Sync Setting + Backup, Restore & Export)
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 600.dp)
+                        .testTag("settings_section_data_sync"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_section_data_sync),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = NavyPrimary,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                    )
+                    SettingsSurfaceCard(
+                        contentPadding = 14.dp,
+                        cornerRadius = 18.dp,
+                        modifier = Modifier.testTag("settings_auto_sync_card")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            PastelIconTile(
+                                icon = if (autoSyncEnabled) Icons.Filled.CloudSync else Icons.Filled.CloudOff,
+                                tint = if (autoSyncEnabled) BrandBlue else StatusOrange,
+                                containerColor = if (autoSyncEnabled) IceBlueSurface else SoftOrangeSurface
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.auto_sync_title),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = NavyPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    SettingsPillBadge(
+                                        text = if (autoSyncEnabled) {
+                                            stringResource(R.string.auto_sync_status_enabled)
+                                        } else {
+                                            stringResource(R.string.auto_sync_status_disabled)
+                                        },
+                                        textColor = if (autoSyncEnabled) StatusGreen else StatusOrange,
+                                        containerColor = if (autoSyncEnabled) SoftGreenSurface else SoftOrangeSurface,
+                                        modifier = Modifier.testTag("settings_auto_sync_status_badge")
+                                    )
+                                }
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = stringResource(R.string.auto_sync_description),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = autoSyncEnabled,
+                                onCheckedChange = { wantEnabled ->
+                                    if (!wantEnabled) {
+                                        showTurnOffAutoSyncDialog = true
+                                    } else if (pendingSyncCount > 0) {
+                                        showReenableAutoSyncDialog = true
+                                    } else {
+                                        viewModel.setAutoSyncEnabled(true) {
+                                            viewModel.showMessage(autoSyncEnabledFeedbackMsg)
+                                        }
+                                    }
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = SurfaceWhite,
+                                    checkedTrackColor = BrandBlue
+                                ),
+                                modifier = Modifier.testTag("settings_auto_sync_switch")
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (autoSyncEnabled) SoftGreenSurface else SoftOrangeSurface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_auto_sync_status_banner")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = if (autoSyncEnabled) {
+                                        stringResource(R.string.auto_sync_enabled_feedback)
+                                    } else {
+                                        stringResource(R.string.auto_sync_disabled_feedback)
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (autoSyncEnabled) StatusGreen else StatusOrange,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (!autoSyncEnabled && pendingSyncCount > 0) {
+                                    Text(
+                                        text = "${stringResource(R.string.auto_sync_changes_waiting, pendingSyncCount)} ${stringResource(R.string.auto_sync_pending_while_off_hint)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextPrimary,
+                                        modifier = Modifier.testTag("settings_auto_sync_pending_hint")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 8. Backup, Restore & Export
             item {
                 SettingsNavCard(
                     icon = Icons.Filled.CloudUpload,
@@ -633,6 +762,102 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showLogoutDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
+    // Turn Off Auto Sync Confirmation Dialog
+    if (showTurnOffAutoSyncDialog) {
+        AlertDialog(
+            onDismissRequest = { showTurnOffAutoSyncDialog = false },
+            modifier = Modifier.testTag("turn_off_auto_sync_dialog"),
+            title = {
+                Text(
+                    text = stringResource(R.string.dialog_turn_off_auto_sync_title),
+                    fontWeight = FontWeight.Bold,
+                    color = NavyPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.dialog_turn_off_auto_sync_message),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextPrimary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showTurnOffAutoSyncDialog = false
+                        viewModel.setAutoSyncEnabled(false) {
+                            viewModel.showMessage(autoSyncDisabledFeedbackMsg)
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = StatusOrange),
+                    modifier = Modifier.testTag("confirm_turn_off_auto_sync_btn")
+                ) {
+                    Text(stringResource(R.string.action_turn_off))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showTurnOffAutoSyncDialog = false },
+                    modifier = Modifier.testTag("cancel_turn_off_auto_sync_btn")
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
+    // Re-enable Auto Sync Confirmation Dialog (shown when pending local records exist)
+    if (showReenableAutoSyncDialog) {
+        AlertDialog(
+            onDismissRequest = { showReenableAutoSyncDialog = false },
+            modifier = Modifier.testTag("reenable_auto_sync_dialog"),
+            title = {
+                Text(
+                    text = stringResource(R.string.auto_sync_title),
+                    fontWeight = FontWeight.Bold,
+                    color = NavyPrimary
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = stringResource(R.string.auto_sync_reenabled_pending_msg),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = stringResource(R.string.auto_sync_changes_waiting, pendingSyncCount),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = BrandBlue,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showReenableAutoSyncDialog = false
+                        viewModel.setAutoSyncEnabled(true) {
+                            viewModel.showMessage(autoSyncReenabledPendingMsg)
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
+                    modifier = Modifier.testTag("confirm_reenable_auto_sync_btn")
+                ) {
+                    Text(stringResource(R.string.auto_sync_status_enabled))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showReenableAutoSyncDialog = false },
+                    modifier = Modifier.testTag("cancel_reenable_auto_sync_btn")
+                ) {
                     Text(stringResource(R.string.action_cancel))
                 }
             }
