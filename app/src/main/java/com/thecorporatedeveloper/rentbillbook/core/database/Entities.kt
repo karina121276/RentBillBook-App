@@ -323,17 +323,26 @@ data class ReceiptEntity(
 
 @Entity(
     tableName = "notifications",
-    indices = [Index("landlordId")]
+    indices = [Index("landlordId"), Index("notificationType"), Index("isRead")]
 )
 data class NotificationEntity(
     @PrimaryKey val notificationId: String,
     val landlordId: String,
     val title: String,
     val message: String,
-    val notificationType: String, // PAYMENT_RECEIVED, BILL_GENERATED, METER_READING, NEW_TENANT, DEPOSIT_RECEIVED, BACKUP_SYNC
+    val notificationType: String, // PAYMENT_RECEIVED, READING_REMINDER, BILL_REMINDER, PENDING_PAYMENT_REMINDER
     val relatedEntityId: String? = null,
     val isRead: Boolean = false,
-    val createdAt: Long
+    val createdAt: Long,
+    val relatedEntityType: String? = null, // PAYMENT, TENANCY_REMINDER, BILL, UNIT
+    val propertyId: String? = null,
+    val unitId: String? = null,
+    val tenantId: String? = null,
+    val tenancyId: String? = null,
+    val billId: String? = null,
+    val paymentId: String? = null,
+    val billingPeriod: String? = null,
+    val isResolved: Boolean = false
 )
 
 @Entity(

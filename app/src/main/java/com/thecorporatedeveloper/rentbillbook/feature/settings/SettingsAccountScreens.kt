@@ -87,6 +87,7 @@ import com.thecorporatedeveloper.rentbillbook.R
 import com.thecorporatedeveloper.rentbillbook.core.common.AttachmentStorageManager
 import com.thecorporatedeveloper.rentbillbook.core.common.DateUtils
 import com.thecorporatedeveloper.rentbillbook.core.common.MediaHelper
+import com.thecorporatedeveloper.rentbillbook.core.common.withLocale
 import com.thecorporatedeveloper.rentbillbook.core.database.UserDeviceEntity
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbEmptyState
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbPrimaryButton
@@ -1142,6 +1143,7 @@ fun AppLanguageScreen(
     viewModel: RentBillBookViewModel,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
     val activeCode = state.securityPrefs.languageCode
     var selectedCode by remember(activeCode) { mutableStateOf(activeCode) }
 
@@ -1213,7 +1215,9 @@ fun AppLanguageScreen(
                         onClick = {
                             selectedCode = opt.code
                             viewModel.setLanguage(opt.code)
-                            viewModel.showMessage("${opt.title} selected.")
+                            val localizedMsg = context.withLocale(opt.code)
+                                .getString(R.string.lang_selected_message, opt.title)
+                            viewModel.showMessage(localizedMsg)
                         },
                         modifier = Modifier.testTag("lang_option_${opt.code}")
                     ) {
@@ -1255,7 +1259,7 @@ fun AppLanguageScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Check,
-                                        contentDescription = "Selected",
+                                        contentDescription = stringResource(R.string.cd_selected),
                                         tint = MaterialTheme.colorScheme.onSecondary,
                                         modifier = Modifier.size(16.dp)
                                     )

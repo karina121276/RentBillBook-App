@@ -21,10 +21,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import com.thecorporatedeveloper.rentbillbook.ads.AdsterraOffersSection
-import com.thecorporatedeveloper.rentbillbook.ads.AdsterraPlacementIds
-import com.thecorporatedeveloper.rentbillbook.ads.InMobiAdConfig
-import com.thecorporatedeveloper.rentbillbook.ads.InMobiNativeAd
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbErrorState
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.ShimmerDetailScreen
 import androidx.compose.material.icons.Icons
@@ -66,11 +62,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.thecorporatedeveloper.rentbillbook.R
 import com.thecorporatedeveloper.rentbillbook.core.common.DateUtils
+import com.thecorporatedeveloper.rentbillbook.core.common.LocalAppLocale
 import com.thecorporatedeveloper.rentbillbook.core.common.MoneyFormatter
+import com.thecorporatedeveloper.rentbillbook.core.common.localizedLabel
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbEmptyState
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbGradientPillButton
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbTopBar
@@ -185,16 +184,17 @@ fun UnitDetailsScreen(
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 RbbEmptyState(
                     icon = Icons.Filled.MeetingRoom,
-                    title = "Unit not found",
-                    subtitle = "Please return to Property Details."
+                    title = stringResource(R.string.empty_unit_not_found_title),
+                    subtitle = stringResource(R.string.empty_unit_not_found_subtitle)
                 )
             }
         }
         return
     }
 
+    val appLocale = LocalAppLocale.current
     val isCommercial = unit.unitType == "SHOP" || unit.unitType == "OFFICE"
-    val unitTypeLabel = UnitType.fromString(unit.unitType).label
+    val unitTypeLabel = UnitType.fromString(unit.unitType).localizedLabel()
 
     LazyColumn(
         modifier = Modifier
@@ -227,7 +227,7 @@ fun UnitDetailsScreen(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
+                            contentDescription = stringResource(R.string.cd_back),
                             tint = NavyPrimary
                         )
                     }
@@ -258,7 +258,7 @@ fun UnitDetailsScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Edit,
-                            contentDescription = "Edit Unit",
+                            contentDescription = stringResource(R.string.title_edit_unit),
                             tint = NavyPrimary
                         )
                     }
@@ -365,7 +365,7 @@ fun UnitDetailsScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Unit Information",
+                            text = stringResource(R.string.label_unit_information),
                             style = MaterialTheme.typography.titleMedium,
                             color = NavyPrimary,
                             fontWeight = FontWeight.Bold
@@ -377,7 +377,7 @@ fun UnitDetailsScreen(
                     UnitDetailIconRow(
                         icon = Icons.Filled.Layers,
                         iconTint = BrandBlue,
-                        label = "Unit Type",
+                        label = stringResource(R.string.label_unit_type),
                         value = unitTypeLabel
                     )
                     if (!unit.floor.isNullOrBlank()) {
@@ -385,7 +385,7 @@ fun UnitDetailsScreen(
                         UnitDetailIconRow(
                             icon = Icons.Filled.Stairs,
                             iconTint = BrandBlue,
-                            label = "Floor",
+                            label = stringResource(R.string.label_floor),
                             value = unit.floor
                         )
                     }
@@ -393,7 +393,7 @@ fun UnitDetailsScreen(
                     UnitDetailIconRow(
                         icon = Icons.Filled.CurrencyRupee,
                         iconTint = BrandBlue,
-                        label = "Default Monthly Rent",
+                        label = stringResource(R.string.label_default_monthly_rent),
                         value = MoneyFormatter.formatRupees(unit.monthlyRentPaise),
                         boldValue = true
                     )
@@ -401,8 +401,11 @@ fun UnitDetailsScreen(
                     UnitDetailIconRow(
                         icon = Icons.Filled.Bolt,
                         iconTint = BrandBlue,
-                        label = "Electricity Rate",
-                        value = "${MoneyFormatter.formatRupees(unit.electricityRatePaise)} / Unit",
+                        label = stringResource(R.string.label_electricity_rate),
+                        value = stringResource(
+                            R.string.format_rate_per_unit,
+                            MoneyFormatter.formatRupees(unit.electricityRatePaise)
+                        ),
                         boldValue = true
                     )
                     HorizontalDivider(color = DividerLight)
@@ -420,16 +423,24 @@ fun UnitDetailsScreen(
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = "Electricity Meter",
+                            text = stringResource(R.string.label_electricity_meter),
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
+                        Spacer(Modifier.width(8.dp))
                         UnitStatusPill(
                             label = if (unit.meterApplicable) {
-                                unit.meterNumber?.takeIf { it.isNotBlank() }?.let { "Enabled ($it)" } ?: "Enabled"
+                                val meterNo = unit.meterNumber?.takeIf { it.isNotBlank() }
+                                if (meterNo != null) {
+                                    stringResource(R.string.status_enabled_with_meter, meterNo)
+                                } else {
+                                    stringResource(R.string.status_enabled)
+                                }
                             } else {
-                                "Disabled"
+                                stringResource(R.string.status_disabled)
                             },
                             isPositive = unit.meterApplicable,
                             showCheck = unit.meterApplicable
@@ -440,7 +451,7 @@ fun UnitDetailsScreen(
                         HorizontalDivider(color = DividerLight)
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "Notes: ${unit.notes}",
+                            text = stringResource(R.string.label_notes_value, unit.notes),
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -480,7 +491,7 @@ fun UnitDetailsScreen(
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = "Assigned Tenant",
+                                    text = stringResource(R.string.label_assigned_tenant),
                                     style = MaterialTheme.typography.titleMedium,
                                     color = NavyPrimary,
                                     fontWeight = FontWeight.Bold,
@@ -547,7 +558,7 @@ fun UnitDetailsScreen(
                                     }
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                        contentDescription = "Open Tenant Details",
+                                        contentDescription = stringResource(R.string.action_open_tenant_details),
                                         tint = NavyPrimary
                                     )
                                 }
@@ -558,15 +569,15 @@ fun UnitDetailsScreen(
                             UnitDetailIconRow(
                                 icon = Icons.Filled.CalendarMonth,
                                 iconTint = BrandBlue,
-                                label = "Move-in Date",
-                                value = DateUtils.formatDisplayDate(activeTenancy.moveInDate),
+                                label = stringResource(R.string.label_move_in_date),
+                                value = DateUtils.formatDisplayDate(activeTenancy.moveInDate, locale = appLocale),
                                 boldValue = true
                             )
                             HorizontalDivider(color = DividerLight)
                             UnitDetailIconRow(
                                 icon = Icons.Filled.CurrencyRupee,
                                 iconTint = BrandBlue,
-                                label = "Monthly Rent",
+                                label = stringResource(R.string.label_monthly_rent),
                                 value = MoneyFormatter.formatRupees(activeTenancy.monthlyRentPaise),
                                 boldValue = true
                             )
@@ -574,23 +585,26 @@ fun UnitDetailsScreen(
                             UnitDetailIconRow(
                                 icon = Icons.Filled.Bolt,
                                 iconTint = BrandBlue,
-                                label = "Electricity Rate",
-                                value = "${MoneyFormatter.formatRupees(activeTenancy.electricityRatePaise)} / Unit",
+                                label = stringResource(R.string.label_electricity_rate),
+                                value = stringResource(
+                                    R.string.format_rate_per_unit,
+                                    MoneyFormatter.formatRupees(activeTenancy.electricityRatePaise)
+                                ),
                                 boldValue = true
                             )
                             HorizontalDivider(color = DividerLight)
                             UnitDetailIconRow(
                                 icon = Icons.Filled.Speed,
                                 iconTint = BrandBlue,
-                                label = "Initial Meter Reading",
-                                value = "${activeTenancy.initialMeterReading} Units",
+                                label = stringResource(R.string.label_initial_meter_reading),
+                                value = stringResource(R.string.format_meter_units, activeTenancy.initialMeterReading),
                                 boldValue = true
                             )
                             HorizontalDivider(color = DividerLight)
                             UnitDetailIconRow(
                                 icon = Icons.Filled.AccountBalanceWallet,
                                 iconTint = if (outstandingPaise > 0L) StatusRed else StatusGreen,
-                                label = "Current Outstanding",
+                                label = stringResource(R.string.label_current_outstanding),
                                 value = MoneyFormatter.formatRupees(outstandingPaise),
                                 valueColor = if (outstandingPaise > 0L) StatusRed else StatusGreen,
                                 boldValue = true,
@@ -601,7 +615,7 @@ fun UnitDetailsScreen(
 
                     // Bottom Action Stack matching reference
                     RbbGradientPillButton(
-                        text = "Open Tenant Details",
+                        text = stringResource(R.string.action_open_tenant_details),
                         icon = Icons.Filled.Badge,
                         onClick = { onOpenTenantDetails(assignedTenant.tenantId) },
                         testTag = "unit_details_open_tenant_btn"
@@ -612,14 +626,14 @@ fun UnitDetailsScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         UnitActionOutlinedPill(
-                            text = "Edit Tenancy",
+                            text = stringResource(R.string.title_edit_tenancy),
                             icon = Icons.Filled.Edit,
                             onClick = { onEditTenancy(activeTenancy.tenancyId) },
                             modifier = Modifier.weight(1f),
                             testTag = "unit_details_edit_tenancy_btn"
                         )
                         UnitActionOutlinedPill(
-                            text = "Change Unit",
+                            text = stringResource(R.string.action_change_unit),
                             icon = Icons.Filled.SwapHoriz,
                             onClick = { onChangeUnit(activeTenancy.tenancyId) },
                             modifier = Modifier.weight(1f),
@@ -669,16 +683,18 @@ fun UnitDetailsScreen(
                         }
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            text = "This unit is currently Vacant",
+                            text = stringResource(R.string.unit_currently_vacant_title),
                             style = MaterialTheme.typography.titleMedium,
                             color = NavyPrimary,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Assign a tenant to ${unit.unitName} to start monthly rent, electricity tracking, and billing.",
+                            text = stringResource(R.string.unit_currently_vacant_subtitle, unit.unitName),
                             style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
+                            color = TextSecondary,
+                            textAlign = TextAlign.Center
                         )
                         Spacer(Modifier.height(16.dp))
                         RbbGradientPillButton(
@@ -689,21 +705,6 @@ fun UnitDetailsScreen(
                         )
                     }
                 }
-            }
-        }
-
-        item(key = "ad_native_room_details") {
-            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                InMobiNativeAd(
-                    placementId = InMobiAdConfig.NATIVE_PLACEMENT_ID,
-                    screenTag = "room_details"
-                )
-            }
-        }
-
-        item(key = "ad_offers_room_details") {
-            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                AdsterraOffersSection(placementId = AdsterraPlacementIds.ROOM_DETAILS_OFFERS)
             }
         }
     }
@@ -773,7 +774,7 @@ private fun UnitDetailIconRow(
             style = MaterialTheme.typography.bodyMedium,
             color = TextPrimary,
             modifier = Modifier.weight(1f),
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
         Spacer(Modifier.width(8.dp))
@@ -782,7 +783,8 @@ private fun UnitDetailIconRow(
             style = MaterialTheme.typography.titleSmall,
             color = valueColor,
             fontWeight = if (boldValue) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 1,
+            maxLines = 2,
+            textAlign = TextAlign.End,
             overflow = TextOverflow.Ellipsis
         )
     }
@@ -807,7 +809,7 @@ private fun UnitActionOutlinedPill(
             containerColor = SurfaceWhite,
             contentColor = NavyPrimary
         ),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
     ) {
         Icon(
             imageVector = icon,
@@ -821,7 +823,8 @@ private fun UnitActionOutlinedPill(
             style = MaterialTheme.typography.labelLarge,
             color = NavyPrimary,
             fontWeight = FontWeight.Bold,
-            maxLines = 1,
+            maxLines = 2,
+            textAlign = TextAlign.Center,
             overflow = TextOverflow.Ellipsis
         )
     }

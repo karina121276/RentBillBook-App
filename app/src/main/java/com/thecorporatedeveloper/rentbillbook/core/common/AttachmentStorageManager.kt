@@ -12,15 +12,13 @@ import java.security.MessageDigest
 
 /**
  * Manages durable app-private local copies of all documents, photos, and restored attachments,
- * streaming large files safely without loading entire payloads into memory and persisting
- * per-document upload error diagnostics across app restarts.
+ * streaming large files safely without loading entire payloads into memory.
  */
 object AttachmentStorageManager {
 
     private const val PREFS_NAME = "rbb_attachment_local_index"
     private const val KEY_DOC_PREFIX = "doc_local_"
     private const val KEY_CLOUD_PREFIX = "cloud_local_"
-    private const val KEY_ERROR_PREFIX = "doc_error_"
     const val MAX_FILE_BYTES = 10L * 1024L * 1024L
     private const val STREAM_BUFFER_SIZE = 16 * 1024
 
@@ -63,36 +61,14 @@ object AttachmentStorageManager {
     fun removeDocumentIndex(context: Context, documentId: String, cloudPath: String? = null) {
         val editor = prefs(context).edit()
             .remove(KEY_DOC_PREFIX + documentId)
-            .remove(KEY_ERROR_PREFIX + documentId)
         if (!cloudPath.isNullOrBlank()) {
             editor.remove(KEY_CLOUD_PREFIX + cloudPath)
         }
         editor.apply()
     }
 
-    fun recordDocumentUploadError(context: Context, documentId: String, errorMessage: String) {
-        val clean = errorMessage.trim().take(300)
-        if (clean.isBlank()) return
-        prefs(context).edit().putString(KEY_ERROR_PREFIX + documentId, clean).apply()
-    }
-
-    fun clearDocumentUploadError(context: Context, documentId: String) {
-        prefs(context).edit().remove(KEY_ERROR_PREFIX + documentId).apply()
-    }
-
-    fun getDocumentUploadError(context: Context, documentId: String): String? =
-        prefs(context).getString(KEY_ERROR_PREFIX + documentId, null)?.takeIf { it.isNotBlank() }
-
-    fun getAllDocumentUploadErrors(context: Context): Map<String, String> {
-        val all = prefs(context).all
-        val out = LinkedHashMap<String, String>()
-        for ((k, v) in all) {
-            if (k.startsWith(KEY_ERROR_PREFIX) && v is String && v.isNotBlank()) {
-                out[k.removePrefix(KEY_ERROR_PREFIX)] = v
-            }
-        }
-        return out
-    }
+    fun hasReadableLocalFile(context: Context, doc: DocumentEntity): Boolean =
+        findReadableLocalFileForDocument(context, doc) != null
 
     fun sanitizeFileName(raw: String, fallback: String = "attachment"): String {
         val cleaned = raw.trim()

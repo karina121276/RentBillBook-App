@@ -73,8 +73,11 @@ import coil.compose.AsyncImage
 import com.thecorporatedeveloper.rentbillbook.R
 import com.thecorporatedeveloper.rentbillbook.core.common.AttachmentStorageManager
 import com.thecorporatedeveloper.rentbillbook.core.common.DateUtils
+import com.thecorporatedeveloper.rentbillbook.core.common.LocalAppLocale
 import com.thecorporatedeveloper.rentbillbook.core.common.MediaHelper
 import com.thecorporatedeveloper.rentbillbook.core.common.MoneyFormatter
+import com.thecorporatedeveloper.rentbillbook.core.common.localizedLabel
+import com.thecorporatedeveloper.rentbillbook.core.common.localizedPaymentDisplayStatus
 import com.thecorporatedeveloper.rentbillbook.core.common.rememberCameraCaptureController
 import com.thecorporatedeveloper.rentbillbook.core.database.BillEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.DepositEntity
@@ -242,6 +245,7 @@ internal fun TenantBillsTabContent(
     onOpenBillDetails: (String) -> Unit,
     onGenerateBill: (propertyId: String, tenancyId: String) -> Unit
 ) {
+    val appLocale = LocalAppLocale.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -259,9 +263,9 @@ internal fun TenantBillsTabContent(
                         icon = Icons.AutoMirrored.Filled.ReceiptLong,
                         title = stringResource(R.string.no_bills_title),
                         subtitle = if (activeTenancy != null) {
-                            "Generate a monthly bill for this tenant to track rent, electricity, and payments."
+                            stringResource(R.string.empty_tenant_bills_active)
                         } else {
-                            "No bills have been generated for this tenant yet."
+                            stringResource(R.string.empty_tenant_bills_inactive)
                         },
                         actionLabel = if (activeTenancy != null) stringResource(R.string.generate_bill_title) else null,
                         onAction = if (activeTenancy != null) {
@@ -318,7 +322,7 @@ internal fun TenantBillsTabContent(
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = DateUtils.formatMonthLabel(bill.billingPeriodStart.take(7)),
+                                text = DateUtils.formatMonthLabel(bill.billingPeriodStart.take(7), locale = appLocale),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = NavyPrimary,
                                 fontWeight = FontWeight.Bold,
@@ -342,7 +346,7 @@ internal fun TenantBillsTabContent(
                         Spacer(Modifier.width(4.dp))
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = "Open Bill Details",
+                            contentDescription = stringResource(R.string.cd_open_bill_details),
                             tint = TextMuted,
                             modifier = Modifier.size(18.dp)
                         )
@@ -357,21 +361,21 @@ internal fun TenantBillsTabContent(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     MiniMetricColumn(
-                        label = "Rent",
+                        label = stringResource(R.string.label_rent),
                         value = MoneyFormatter.formatRupees(bill.rentAmountPaise),
                         modifier = Modifier.weight(1f),
                         valueColor = NavyPrimary,
                         bold = true
                     )
                     MiniMetricColumn(
-                        label = "Electricity",
+                        label = stringResource(R.string.label_bill_electricity),
                         value = MoneyFormatter.formatRupees(bill.electricityAmountPaise),
                         modifier = Modifier.weight(1f),
                         valueColor = NavyPrimary,
                         bold = true
                     )
                     MiniMetricColumn(
-                        label = "Prev. Due",
+                        label = stringResource(R.string.label_prev_due),
                         value = MoneyFormatter.formatRupees(bill.previousOutstandingPaise),
                         modifier = Modifier.weight(1f),
                         valueColor = if (bill.previousOutstandingPaise > 0L) StatusOrange else NavyPrimary,
@@ -396,21 +400,21 @@ internal fun TenantBillsTabContent(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         InlineAmountSegment(
-                            label = "Total Payable",
+                            label = stringResource(R.string.label_total_payable),
                             value = MoneyFormatter.formatRupees(bill.totalPayablePaise),
                             valueColor = NavyPrimary,
                             modifier = Modifier.weight(1.25f)
                         )
                         VerticalHairline()
                         InlineAmountSegment(
-                            label = "Paid",
+                            label = stringResource(R.string.label_paid_short),
                             value = MoneyFormatter.formatRupees(bill.totalPaidPaise),
                             valueColor = StatusGreen,
                             modifier = Modifier.weight(0.95f)
                         )
                         VerticalHairline()
                         InlineAmountSegment(
-                            label = "Rem.",
+                            label = stringResource(R.string.label_rem_short),
                             value = MoneyFormatter.formatRupees(bill.remainingAmountPaise),
                             valueColor = if (bill.remainingAmountPaise > 0L) StatusRed else StatusGreen,
                             modifier = Modifier.weight(0.9f)
@@ -435,6 +439,7 @@ internal fun TenantPaymentsTabContent(
     onOpenPaymentDetails: (String) -> Unit,
     onRecordPayment: () -> Unit
 ) {
+    val appLocale = LocalAppLocale.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -464,7 +469,9 @@ internal fun TenantPaymentsTabContent(
             val bill = billsById[pay.billId]
             val receipt = receiptsByPaymentId[pay.paymentId]
             val proofCount = proofCountsByPaymentId[pay.paymentId] ?: 0
-            val statusLabel = TenantDetailsFilters.paymentDisplayStatus(pay)
+            val canonicalStatus = TenantDetailsFilters.paymentDisplayStatus(pay)
+            val statusLabel = localizedPaymentDisplayStatus(pay)
+            val methodLabel = PaymentMethod.fromString(pay.paymentMethod).localizedLabel()
             val isReversed = pay.paymentStatus == "REVERSED" || pay.paymentStatus == "REJECTED"
 
         Box(
@@ -503,14 +510,14 @@ internal fun TenantPaymentsTabContent(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "${DateUtils.formatDisplayDate(pay.paymentDate)} • ${PaymentMethod.fromString(pay.paymentMethod).label}",
+                            text = "${DateUtils.formatDisplayDate(pay.paymentDate, locale = appLocale)} • $methodLabel",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Bill: ${bill?.billNumber ?: "—"}",
+                            text = stringResource(R.string.label_bill_ref, bill?.billNumber ?: "—"),
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary,
                             maxLines = 1,
@@ -518,15 +525,15 @@ internal fun TenantPaymentsTabContent(
                         )
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        when (statusLabel) {
+                        when (canonicalStatus) {
                             "Reversed", "Rejected" -> StatusPill(statusLabel, SoftRedSurface, StatusRed)
-                            "Pending Sync" -> StatusPill("Pending Sync", SoftOrangeSurface, StatusOrange)
-                            else -> StatusPill("Confirmed", SoftGreenSurface, StatusGreen)
+                            "Pending Sync" -> StatusPill(statusLabel, SoftOrangeSurface, StatusOrange)
+                            else -> StatusPill(statusLabel, SoftGreenSurface, StatusGreen)
                         }
                         Spacer(Modifier.height(6.dp))
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = "Open Payment Details",
+                            contentDescription = stringResource(R.string.cd_open_payment_details),
                             tint = TextMuted,
                             modifier = Modifier.size(18.dp)
                         )
@@ -556,7 +563,11 @@ internal fun TenantPaymentsTabContent(
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Spacer(Modifier.width(5.dp))
-                                    val receiptPrefix = if (receipt.status == "PROVISIONAL") "Provisional" else "Receipt"
+                                    val receiptPrefix = if (receipt.status == "PROVISIONAL") {
+                                        stringResource(R.string.label_provisional)
+                                    } else {
+                                        stringResource(R.string.label_receipt)
+                                    }
                                     Text(
                                         text = "$receiptPrefix • ${receipt.receiptNumber}",
                                         style = MaterialTheme.typography.labelSmall,
@@ -583,7 +594,7 @@ internal fun TenantPaymentsTabContent(
                                     )
                                     Spacer(Modifier.width(3.dp))
                                     Text(
-                                        text = "$proofCount Proof",
+                                        text = stringResource(R.string.format_proof_count, proofCount),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = StatusPurple,
                                         fontWeight = FontWeight.SemiBold
@@ -613,6 +624,7 @@ internal fun TenantElectricityTabContent(
     onOpenReadingDetails: (String) -> Unit,
     onRecordReading: (propertyId: String, unitId: String) -> Unit
 ) {
+    val appLocale = LocalAppLocale.current
     val canRecordReading = activeTenancy != null && targetUnit != null && targetUnit.meterApplicable
 
     Column(
@@ -630,8 +642,8 @@ internal fun TenantElectricityTabContent(
                 RbbCard {
                     RbbEmptyState(
                         icon = Icons.Filled.Bolt,
-                        title = "Meter Not Applicable",
-                        subtitle = "Separate electricity meter tracking is disabled for ${targetUnit.unitName}."
+                        title = stringResource(R.string.empty_meter_not_applicable_title),
+                        subtitle = stringResource(R.string.empty_meter_not_applicable_subtitle, targetUnit.unitName)
                     )
                 }
             }
@@ -649,9 +661,9 @@ internal fun TenantElectricityTabContent(
                         icon = Icons.Filled.Bolt,
                         title = stringResource(R.string.empty_readings),
                         subtitle = if (canRecordReading) {
-                            "Record the latest meter reading for ${targetUnit.unitName} to calculate electricity charges automatically."
+                            stringResource(R.string.empty_tenant_readings_active, targetUnit.unitName)
                         } else {
-                            "No meter readings recorded for this tenancy."
+                            stringResource(R.string.empty_tenant_readings_inactive)
                         },
                         actionLabel = if (canRecordReading) stringResource(R.string.record_reading_title) else null,
                         onAction = if (canRecordReading) {
@@ -663,11 +675,13 @@ internal fun TenantElectricityTabContent(
             return
         }
 
+        val fallbackProperty = stringResource(R.string.label_property)
+        val fallbackUnit = stringResource(R.string.label_unit)
         readings.forEach { reading ->
-            val propName = propsById[reading.propertyId]?.propertyName ?: "Property"
-            val unitName = unitsById[reading.unitId]?.unitName ?: "Unit"
+            val propName = propsById[reading.propertyId]?.propertyName ?: fallbackProperty
+            val unitName = unitsById[reading.unitId]?.unitName ?: fallbackUnit
             val photoDoc = reading.photoDocumentId?.let { docsById[it] }
-            val periodMonthLabel = DateUtils.formatMonthLabel((reading.billingPeriodStart ?: reading.readingDate).take(7))
+            val periodMonthLabel = DateUtils.formatMonthLabel((reading.billingPeriodStart ?: reading.readingDate).take(7), locale = appLocale)
 
         Box(
             modifier = Modifier
@@ -730,7 +744,7 @@ internal fun TenantElectricityTabContent(
                         Spacer(Modifier.width(4.dp))
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = "Open Meter Reading Details",
+                            contentDescription = stringResource(R.string.cd_open_reading_details),
                             tint = TextMuted,
                             modifier = Modifier.size(18.dp)
                         )
@@ -744,29 +758,35 @@ internal fun TenantElectricityTabContent(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     MiniMetricColumn(
-                        label = "Previous",
+                        label = stringResource(R.string.label_previous),
                         value = MoneyFormatter.formatIndianInteger(reading.previousReading),
                         modifier = Modifier.weight(1f),
                         valueColor = NavyPrimary,
                         bold = true
                     )
                     MiniMetricColumn(
-                        label = "Current",
+                        label = stringResource(R.string.label_current),
                         value = MoneyFormatter.formatIndianInteger(reading.currentReading),
                         modifier = Modifier.weight(1f),
                         valueColor = NavyPrimary,
                         bold = true
                     )
                     MiniMetricColumn(
-                        label = "Consumed",
-                        value = "${MoneyFormatter.formatIndianInteger(reading.unitsConsumed)} u",
+                        label = stringResource(R.string.label_consumed),
+                        value = stringResource(
+                            R.string.format_units_short,
+                            MoneyFormatter.formatIndianInteger(reading.unitsConsumed)
+                        ),
                         modifier = Modifier.weight(1f),
                         valueColor = BrandBlue,
                         bold = true
                     )
                     MiniMetricColumn(
-                        label = "Rate",
-                        value = "${MoneyFormatter.formatRupees(reading.ratePaise)}/u",
+                        label = stringResource(R.string.label_rate),
+                        value = stringResource(
+                            R.string.format_rate_short,
+                            MoneyFormatter.formatRupees(reading.ratePaise)
+                        ),
                         modifier = Modifier.weight(1f),
                         valueColor = NavyPrimary,
                         bold = true
@@ -785,7 +805,7 @@ internal fun TenantElectricityTabContent(
                         }
                         AsyncImage(
                             model = meterPhotoModel ?: Uri.parse(photoDoc.storagePath),
-                            contentDescription = "Meter Photo",
+                            contentDescription = stringResource(R.string.cd_meter_photo),
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .size(34.dp)
@@ -801,7 +821,7 @@ internal fun TenantElectricityTabContent(
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = "Meter photo attached",
+                                text = stringResource(R.string.label_meter_photo_attached),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = BrandBlue,
                                 fontWeight = FontWeight.Medium
@@ -825,10 +845,7 @@ internal fun TenantDocumentsTabContent(
     onSelectCategory: (String) -> Unit,
     onPreviewDoc: (DocumentEntity) -> Unit,
     onDeleteDoc: (DocumentEntity) -> Unit,
-    onOpenAddDocDialog: () -> Unit,
-    attachmentErrors: Map<String, String> = emptyMap(),
-    isSyncing: Boolean = false,
-    onRetryDoc: (DocumentEntity) -> Unit = {}
+    onOpenAddDocDialog: () -> Unit
 ) {
     val filteredDocs = TenantDetailsFilters.documentsForTenantByCategory(allDocs, selectedCategory)
 
@@ -890,8 +907,8 @@ internal fun TenantDocumentsTabContent(
                 RbbCard {
                     RbbEmptyState(
                         icon = Icons.Filled.Badge,
-                        title = "No $categoryLabel Yet",
-                        subtitle = "Capture with camera or choose a PDF/image from your device (up to 10 MB).",
+                        title = stringResource(R.string.empty_doc_category_title, categoryLabel),
+                        subtitle = stringResource(R.string.empty_doc_category_subtitle),
                         actionLabel = stringResource(R.string.action_add_document),
                         onAction = onOpenAddDocDialog
                     )
@@ -900,21 +917,22 @@ internal fun TenantDocumentsTabContent(
             return
         }
 
+        val appLocale = LocalAppLocale.current
+        val context = LocalContext.current
         filteredDocs.forEach { doc ->
             val typeLabel = when (doc.documentType) {
-                "ID_PROOF" -> "Identity Proof"
-                "AGREEMENT" -> "Rental Agreement"
-                else -> "Other Document"
+                "ID_PROOF" -> stringResource(R.string.doc_filter_identity_proof)
+                "AGREEMENT" -> stringResource(R.string.doc_filter_rental_agreement)
+                else -> stringResource(R.string.doc_type_other_document)
             }
-            val (syncLabel, syncBg, syncFg) = when (doc.uploadStatus) {
-                "UPLOADED" -> Triple("Synced", SoftGreenSurface, StatusGreen)
-                "UPLOADING" -> Triple("Uploading…", IceBlueSurface, BrandBlue)
-                "PENDING_UPLOAD" -> Triple("Pending Sync", SoftOrangeSurface, StatusOrange)
-                "FAILED" -> Triple("Sync Failed", SoftRedSurface, StatusRed)
-                else -> Triple("Local Only", IceBlueSurface, BrandBlue)
+            val hasLocalFile = remember(doc.documentId, doc.storagePath) {
+                AttachmentStorageManager.findReadableLocalFileForDocument(context, doc) != null
             }
-            val docError = if (doc.uploadStatus == "FAILED") attachmentErrors[doc.documentId] else null
-            val needsRetry = doc.uploadStatus in setOf("FAILED", "PENDING_UPLOAD", "LOCAL_ONLY")
+            val (storageLabel, storageBg, storageFg) = if (hasLocalFile) {
+                Triple(stringResource(R.string.doc_storage_local), SoftGreenSurface, StatusGreen)
+            } else {
+                Triple(stringResource(R.string.doc_storage_not_on_device), ScreenBackground, TextSecondary)
+            }
 
         Box(
             modifier = Modifier
@@ -936,7 +954,6 @@ internal fun TenantDocumentsTabContent(
                             .background(SoftPurpleSurface),
                         contentAlignment = Alignment.Center
                     ) {
-                        val context = LocalContext.current
                         val thumbModel = remember(doc.documentId, doc.storagePath) {
                             AttachmentStorageManager.resolveImageModel(context, doc)
                         }
@@ -970,7 +987,7 @@ internal fun TenantDocumentsTabContent(
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "$typeLabel • ${DateUtils.formatEpochToDisplay(doc.uploadedAt)}",
+                            text = "$typeLabel • ${DateUtils.formatEpochToDisplay(doc.uploadedAt, locale = appLocale)}",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,
                             maxLines = 1,
@@ -981,7 +998,7 @@ internal fun TenantDocumentsTabContent(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            StatusPill(syncLabel, syncBg, syncFg)
+                            StatusPill(storageLabel, storageBg, storageFg)
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = ScreenBackground
@@ -994,30 +1011,6 @@ internal fun TenantDocumentsTabContent(
                                 )
                             }
                         }
-                        if (!docError.isNullOrBlank()) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = docError,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = StatusRed,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.testTag("doc_error_${doc.documentId}")
-                            )
-                        }
-                    }
-                    if (needsRetry) {
-                        IconButton(
-                            enabled = !isSyncing,
-                            onClick = { onRetryDoc(doc) },
-                            modifier = Modifier.testTag("retry_doc_${doc.documentId}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.CloudUpload,
-                                contentDescription = "Retry cloud upload",
-                                tint = StatusOrange
-                            )
-                        }
                     }
                     IconButton(
                         onClick = { onPreviewDoc(doc) },
@@ -1025,7 +1018,7 @@ internal fun TenantDocumentsTabContent(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Visibility,
-                            contentDescription = "Preview document",
+                            contentDescription = stringResource(R.string.cd_preview_document),
                             tint = BrandBlue
                         )
                     }
@@ -1035,7 +1028,7 @@ internal fun TenantDocumentsTabContent(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Delete,
-                            contentDescription = "Delete document",
+                            contentDescription = stringResource(R.string.cd_delete_document),
                             tint = StatusRed
                         )
                     }
@@ -1064,6 +1057,7 @@ internal fun TenantDocumentsOverlays(
     onDismissDelete: () -> Unit
 ) {
     val context = LocalContext.current
+    val appLocale = LocalAppLocale.current
     var uploadCategory by remember(initialCategory, showAddDialog) { mutableStateOf(initialCategory) }
     var isSavingDoc by remember { mutableStateOf(false) }
 
@@ -1071,7 +1065,7 @@ internal fun TenantDocumentsOverlays(
         if (isSavingDoc) return
         val meta = MediaHelper.resolveUriMetadata(context, uri)
         if (meta.fileSizeBytes > 10L * 1024L * 1024L) {
-            viewModel.showMessage("File exceeds 10 MB limit.")
+            viewModel.showMessage(context.getString(R.string.msg_file_size_limit))
             return
         }
         if (grantPersistablePermission) {
@@ -1099,9 +1093,9 @@ internal fun TenantDocumentsOverlays(
             res.onSuccess {
                 onDocumentAddedInCategory(chosenCat)
                 onDismissAddDialog()
-                viewModel.showMessage("Document saved and queued for sync.")
+                viewModel.showMessage(context.getString(R.string.msg_doc_saved_local))
             }.onFailure { err ->
-                viewModel.showMessage(err.message ?: "Could not save document.")
+                viewModel.showMessage(err.message ?: context.getString(R.string.msg_doc_save_failed))
             }
         }
     }
@@ -1120,7 +1114,7 @@ internal fun TenantDocumentsOverlays(
             persistDocument(uri, grantPersistablePermission = false)
         },
         onPermissionDenied = {
-            viewModel.showMessage("Camera permission denied. Choose a file from device storage instead.")
+            viewModel.showMessage(context.getString(R.string.msg_camera_permission_denied_file))
         }
     )
 
@@ -1138,7 +1132,7 @@ internal fun TenantDocumentsOverlays(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        text = "Select Document Category",
+                        text = stringResource(R.string.doc_select_category),
                         style = MaterialTheme.typography.labelLarge,
                         color = TextPrimary
                     )
@@ -1195,7 +1189,7 @@ internal fun TenantDocumentsOverlays(
                         testTag = "add_doc_picker_btn"
                     )
                     Text(
-                        text = "Private to your landlord account. Supports PDF, JPG, and PNG up to 10 MB.",
+                        text = stringResource(R.string.doc_privacy_hint),
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )
@@ -1207,7 +1201,7 @@ internal fun TenantDocumentsOverlays(
                     onClick = { if (!isSavingDoc) onDismissAddDialog() },
                     modifier = Modifier.testTag("add_doc_cancel_btn")
                 ) {
-                    Text("Cancel", color = TextSecondary)
+                    Text(stringResource(R.string.action_cancel), color = TextSecondary)
                 }
             }
         )
@@ -1217,25 +1211,30 @@ internal fun TenantDocumentsOverlays(
         AlertDialog(
             onDismissRequest = onDismissDelete,
             modifier = Modifier.testTag("doc_delete_dialog"),
-            title = { Text("Delete Document?", color = NavyPrimary, fontWeight = FontWeight.Bold) },
-            text = { Text("Remove ${doc.fileName}? The stored file and metadata will be permanently deleted.") },
+            title = { Text(stringResource(R.string.doc_delete_dialog_title), color = NavyPrimary, fontWeight = FontWeight.Bold) },
+            text = { Text(stringResource(R.string.doc_delete_dialog_message, doc.fileName)) },
             confirmButton = {
                 TextButton(
                     onClick = {
                         viewModel.deleteDocument(doc.documentId)
-                        viewModel.showMessage("Document removed.")
+                        viewModel.showMessage(context.getString(R.string.msg_doc_removed))
                         onDismissDelete()
                     },
                     modifier = Modifier.testTag("confirm_delete_doc_btn")
-                ) { Text("Delete", color = StatusRed, fontWeight = FontWeight.Bold) }
+                ) { Text(stringResource(R.string.action_delete), color = StatusRed, fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
-                TextButton(onClick = onDismissDelete) { Text("Cancel") }
+                TextButton(onClick = onDismissDelete) { Text(stringResource(R.string.action_cancel)) }
             }
         )
     }
 
     docToPreview?.let { doc ->
+        val categoryLabel = when (doc.documentType) {
+            "ID_PROOF" -> stringResource(R.string.doc_filter_identity_proof)
+            "AGREEMENT" -> stringResource(R.string.doc_filter_rental_agreement)
+            else -> stringResource(R.string.doc_type_other_document)
+        }
         AlertDialog(
             onDismissRequest = onDismissPreview,
             modifier = Modifier.testTag("doc_preview_dialog"),
@@ -1243,38 +1242,35 @@ internal fun TenantDocumentsOverlays(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Category: ${
-                            when (doc.documentType) {
-                                "ID_PROOF" -> "Identity Proof"
-                                "AGREEMENT" -> "Rental Agreement"
-                                else -> "Other Document"
-                            }
-                        }",
+                        text = stringResource(R.string.doc_preview_category, categoryLabel),
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextPrimary
                     )
                     Text(
-                        text = "Uploaded: ${DateUtils.formatEpochToDisplay(doc.uploadedAt)}",
+                        text = stringResource(
+                            R.string.doc_preview_uploaded,
+                            DateUtils.formatEpochToDisplay(doc.uploadedAt, locale = appLocale)
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
+                    val hasLocalFile = remember(doc.documentId, doc.storagePath) {
+                        AttachmentStorageManager.findReadableLocalFileForDocument(context, doc) != null
+                    }
+                    val storageStatusLabel = if (hasLocalFile) {
+                        stringResource(R.string.doc_storage_local)
+                    } else {
+                        stringResource(R.string.doc_storage_not_on_device)
+                    }
                     Text(
-                        text = "Size: ${formatFileSize(doc.fileSize)} • Status: ${doc.uploadStatus.replace("_", " ")}",
+                        text = stringResource(
+                            R.string.doc_preview_size_storage,
+                            formatFileSize(doc.fileSize),
+                            storageStatusLabel
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
-                    val previewError = remember(doc.documentId, doc.uploadStatus) {
-                        if (doc.uploadStatus == "FAILED") {
-                            AttachmentStorageManager.getDocumentUploadError(context, doc.documentId)
-                        } else null
-                    }
-                    if (!previewError.isNullOrBlank()) {
-                        Text(
-                            text = "Upload error: $previewError",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = StatusRed
-                        )
-                    }
                     val previewModel = remember(doc.documentId, doc.storagePath) {
                         AttachmentStorageManager.resolveImageModel(context, doc)
                     }
@@ -1297,20 +1293,23 @@ internal fun TenantDocumentsOverlays(
                     onClick = {
                         runCatching {
                             val openUri = AttachmentStorageManager.resolveOpenUri(context, doc)
-                                ?: error("Attachment file is unavailable on this device.")
+                                ?: error(context.getString(R.string.msg_attachment_unavailable))
                             val openIntent = Intent(Intent.ACTION_VIEW).apply {
                                 setDataAndType(openUri, doc.mimeType.ifBlank { "*/*" })
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
                             context.startActivity(openIntent)
-                        }.onFailure {
-                            viewModel.showMessage("No compatible local viewer app found for this file.")
+                        }.onFailure { err ->
+                            viewModel.showMessage(
+                                err.message?.takeIf { it == context.getString(R.string.msg_attachment_unavailable) }
+                                    ?: context.getString(R.string.msg_no_local_viewer)
+                            )
                         }
                     }
-                ) { Text("Open Locally", color = BrandBlue, fontWeight = FontWeight.Bold) }
+                ) { Text(stringResource(R.string.action_open_locally), color = BrandBlue, fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
-                TextButton(onClick = onDismissPreview) { Text("Close") }
+                TextButton(onClick = onDismissPreview) { Text(stringResource(R.string.action_close)) }
             }
         )
     }
@@ -1331,6 +1330,8 @@ internal fun TenantDepositTabContent(
     onMoveOut: (String) -> Unit,
     onOpenDepositHistory: (String?) -> Unit
 ) {
+    val appLocale = LocalAppLocale.current
+    val fallbackUnit = stringResource(R.string.label_unit)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1366,7 +1367,7 @@ internal fun TenantDepositTabContent(
                             }
                             Spacer(Modifier.width(12.dp))
                             Column {
-                                Text("Security Deposit", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                                Text(stringResource(R.string.security_deposit), style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                                 Text(
                                     text = "₹0",
                                     style = MaterialTheme.typography.headlineSmall,
@@ -1375,12 +1376,12 @@ internal fun TenantDepositTabContent(
                                 )
                             }
                         }
-                        StatusPill("Unpaid", SoftOrangeSurface, StatusOrange)
+                        StatusPill(stringResource(R.string.deposit_status_unpaid), SoftOrangeSurface, StatusOrange)
                     }
 
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = "No security deposit has been recorded for this tenancy yet. Mark it Paid via Edit Tenancy when collected.",
+                        text = stringResource(R.string.deposit_empty_notice),
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -1389,7 +1390,7 @@ internal fun TenantDepositTabContent(
                 }
             }
         } else {
-            val unitName = unitsById[primaryDeposit.unitId]?.unitName ?: "Unit"
+            val unitName = unitsById[primaryDeposit.unitId]?.unitName ?: fallbackUnit
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1432,9 +1433,9 @@ internal fun TenantDepositTabContent(
                             }
                         }
                         when (primaryDeposit.status) {
-                            "ACTIVE" -> StatusPill("Paid • Active", SoftGreenSurface, StatusGreen)
-                            "REFUNDED" -> StatusPill("Refunded", IceBlueSurface, BrandBlue)
-                            else -> StatusPill("Partially Refunded", SoftOrangeSurface, StatusOrange)
+                            "ACTIVE" -> StatusPill(stringResource(R.string.deposit_status_paid_active), SoftGreenSurface, StatusGreen)
+                            "REFUNDED" -> StatusPill(stringResource(R.string.deposit_status_refunded), IceBlueSurface, BrandBlue)
+                            else -> StatusPill(stringResource(R.string.deposit_status_partially_refunded), SoftOrangeSurface, StatusOrange)
                         }
                     }
 
@@ -1444,23 +1445,23 @@ internal fun TenantDepositTabContent(
 
                     DepositIconInfoRow(
                         icon = Icons.Filled.MeetingRoom,
-                        label = "Unit",
+                        label = stringResource(R.string.label_unit),
                         value = unitName,
                         valueColor = NavyPrimary
                     )
                     DepositIconInfoRow(
                         icon = Icons.Filled.CalendarMonth,
-                        label = "Date Received",
-                        value = DateUtils.formatDisplayDate(primaryDeposit.receivedDate),
+                        label = stringResource(R.string.label_date_received),
+                        value = DateUtils.formatDisplayDate(primaryDeposit.receivedDate, locale = appLocale),
                         valueColor = NavyPrimary
                     )
                     DepositIconInfoRow(
                         icon = Icons.Filled.Person,
-                        label = "Status",
+                        label = stringResource(R.string.label_status),
                         value = when (primaryDeposit.status) {
-                            "ACTIVE" -> "Paid (Held Active)"
-                            "REFUNDED" -> "Refunded"
-                            else -> "Partially Refunded"
+                            "ACTIVE" -> stringResource(R.string.deposit_status_paid_held_active)
+                            "REFUNDED" -> stringResource(R.string.deposit_status_refunded)
+                            else -> stringResource(R.string.deposit_status_partially_refunded)
                         },
                         valueColor = when (primaryDeposit.status) {
                             "ACTIVE" -> StatusGreen
@@ -1473,14 +1474,14 @@ internal fun TenantDepositTabContent(
                         HorizontalDivider(color = DividerLight, modifier = Modifier.padding(vertical = 6.dp))
                         DepositIconInfoRow(
                             icon = Icons.Filled.Savings,
-                            label = "Refund Amount",
+                            label = stringResource(R.string.label_refund_amount),
                             value = MoneyFormatter.formatRupees(primaryDeposit.refundAmountPaise),
                             valueColor = BrandBlue
                         )
                         DepositIconInfoRow(
                             icon = Icons.Filled.CalendarMonth,
-                            label = "Refund Date",
-                            value = DateUtils.formatDisplayDate(primaryDeposit.refundDate),
+                            label = stringResource(R.string.label_refund_date),
+                            value = DateUtils.formatDisplayDate(primaryDeposit.refundDate, locale = appLocale),
                             valueColor = NavyPrimary
                         )
                     }
@@ -1528,14 +1529,14 @@ internal fun TenantDepositTabContent(
 
         if (pastDeposits.isNotEmpty()) {
             Text(
-                text = "Previous Tenancy Deposits",
+                text = stringResource(R.string.label_previous_tenancy_deposits),
                 style = MaterialTheme.typography.titleSmall,
                 color = NavyPrimary,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
             )
             pastDeposits.forEach { dep ->
-                val unitName = unitsById[dep.unitId]?.unitName ?: "Unit"
+                val unitName = unitsById[dep.unitId]?.unitName ?: fallbackUnit
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1555,13 +1556,20 @@ internal fun TenantDepositTabContent(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Received: ${DateUtils.formatDisplayDate(dep.receivedDate)}",
+                                    text = stringResource(
+                                        R.string.deposit_received_on,
+                                        DateUtils.formatDisplayDate(dep.receivedDate, locale = appLocale)
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary
                                 )
                                 if (dep.refundAmountPaise > 0L || !dep.refundDate.isNullOrBlank()) {
                                     Text(
-                                        text = "Refunded: ${MoneyFormatter.formatRupees(dep.refundAmountPaise)} on ${DateUtils.formatDisplayDate(dep.refundDate)}",
+                                        text = stringResource(
+                                            R.string.deposit_refunded_on,
+                                            MoneyFormatter.formatRupees(dep.refundAmountPaise),
+                                            DateUtils.formatDisplayDate(dep.refundDate, locale = appLocale)
+                                        ),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = BrandBlue,
                                         fontWeight = FontWeight.Medium
@@ -1569,9 +1577,9 @@ internal fun TenantDepositTabContent(
                                 }
                             }
                             when (dep.status) {
-                                "ACTIVE" -> StatusPill("Active", SoftGreenSurface, StatusGreen)
-                                "REFUNDED" -> StatusPill("Refunded", IceBlueSurface, BrandBlue)
-                                else -> StatusPill("Partial", SoftOrangeSurface, StatusOrange)
+                                "ACTIVE" -> StatusPill(stringResource(R.string.status_active), SoftGreenSurface, StatusGreen)
+                                "REFUNDED" -> StatusPill(stringResource(R.string.deposit_status_refunded), IceBlueSurface, BrandBlue)
+                                else -> StatusPill(stringResource(R.string.deposit_status_partial), SoftOrangeSurface, StatusOrange)
                             }
                         }
                     }
@@ -1700,7 +1708,7 @@ private fun MiniMetricColumn(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = TextSecondary,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
         Spacer(Modifier.height(2.dp))

@@ -11,6 +11,7 @@ import com.thecorporatedeveloper.rentbillbook.core.backup.CompleteRestoreReport
 import com.thecorporatedeveloper.rentbillbook.core.backup.RestoreMode
 import com.thecorporatedeveloper.rentbillbook.core.backup.UnifiedBackupInspectionSummary
 import com.thecorporatedeveloper.rentbillbook.core.common.DateUtils
+import com.thecorporatedeveloper.rentbillbook.core.common.NotificationContract
 import com.thecorporatedeveloper.rentbillbook.core.common.SharedPaymentIntake
 import com.thecorporatedeveloper.rentbillbook.core.database.AuditLogEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.BillEntity
@@ -31,8 +32,6 @@ import com.thecorporatedeveloper.rentbillbook.core.database.TenancyReminderEntit
 import com.thecorporatedeveloper.rentbillbook.core.database.TenantEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.UnitEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.UserDeviceEntity
-import com.thecorporatedeveloper.rentbillbook.core.firebase.AttachmentSyncBatchResult
-import com.thecorporatedeveloper.rentbillbook.core.firebase.AttachmentUploadProgress
 import com.thecorporatedeveloper.rentbillbook.core.firebase.DeviceRevokedException
 import com.thecorporatedeveloper.rentbillbook.core.pdf.PdfExportService
 import com.thecorporatedeveloper.rentbillbook.core.security.PinSecurityManager
@@ -118,12 +117,6 @@ class RentBillBookViewModel(
     private val _latestRestoreReport = MutableStateFlow<CompleteRestoreReport?>(null)
     val latestRestoreReport: StateFlow<CompleteRestoreReport?> = _latestRestoreReport.asStateFlow()
 
-    private val _attachmentUploadProgress = MutableStateFlow<AttachmentUploadProgress?>(null)
-    val attachmentUploadProgress: StateFlow<AttachmentUploadProgress?> = _attachmentUploadProgress.asStateFlow()
-
-    private val _attachmentErrors = MutableStateFlow<Map<String, String>>(repository.getAllDocumentUploadErrors())
-    val attachmentErrors: StateFlow<Map<String, String>> = _attachmentErrors.asStateFlow()
-
     private val _pendingSharedPaymentIntake = MutableStateFlow<SharedPaymentIntake?>(null)
     val pendingSharedPaymentIntake: StateFlow<SharedPaymentIntake?> = _pendingSharedPaymentIntake.asStateFlow()
 
@@ -190,6 +183,12 @@ class RentBillBookViewModel(
             val totalOutstanding = BillingEngine.computeTenantOutstandingPaise(p2.bills, p3.allocations)
             val occupiedCount = p1.units.count { it.occupancyStatus == "OCCUPIED" }
 
+            val visibleNotifications = NotificationContract.filterVisibleNotifications(
+                notifications = p3.notifications,
+                bills = p2.bills,
+                allocations = p3.allocations,
+                payments = p3.payments
+            )
             val dashboard = DashboardSummary(
                 totalProperties = p1.properties.size,
                 totalUnits = p1.units.size,
@@ -197,18 +196,21 @@ class RentBillBookViewModel(
                 vacantUnits = maxOf(0, p1.units.size - occupiedCount),
                 collectedThisMonthPaise = collectedThisMonth,
                 totalOutstandingPaise = totalOutstanding,
-                unreadNotifications = p3.notifications.count { !it.isRead }
+                unreadNotifications = visibleNotifications.count { !it.isRead }
             )
 
-            val pendingDocs = p3.docs.count { it.uploadStatus in setOf("LOCAL_ONLY", "PENDING_UPLOAD", "UPLOADING") }
-            val failedDocs = p3.docs.count { it.uploadStatus == "FAILED" }
-            val docErrors = repository.getAllDocumentUploadErrors()
-            val pending = p4.queue.count { it.syncStatus == "PENDING_SYNC" } + pendingDocs
-            val failed = p4.queue.count { it.syncStatus == "SYNC_FAILED" } + failedDocs
+            val pending = p4.queue.count { it.syncStatus == "PENDING_SYNC" }
+            val failed = p4.queue.count { it.syncStatus == "SYNC_FAILED" }
             val attention = p4.queue.count { it.syncStatus == "NEEDS_ATTENTION" }
-            val lastErr = p4.queue.lastOrNull {
-                (it.syncStatus == "SYNC_FAILED" || it.syncStatus == "NEEDS_ATTENTION") && !it.lastError.isNullOrBlank()
-            }?.lastError ?: p3.docs.firstOrNull { it.uploadStatus == "FAILED" }?.let { docErrors[it.documentId] }
+            val lastErr = when {
+                attention > 0 -> p4.queue.lastOrNull {
+                    it.syncStatus == "NEEDS_ATTENTION" && !it.lastError.isNullOrBlank()
+                }?.lastError
+                failed > 0 -> p4.queue.lastOrNull {
+                    it.syncStatus == "SYNC_FAILED" && !it.lastError.isNullOrBlank()
+                }?.lastError
+                else -> null
+            }
             val syncStateLabel = when {
                 attention > 0 -> SyncStateLabel.NEEDS_ATTENTION
                 failed > 0 -> SyncStateLabel.SYNC_FAILED
@@ -232,7 +234,7 @@ class RentBillBookViewModel(
                 allocations = p3.allocations,
                 receipts = p3.receipts,
                 documents = p3.docs,
-                notifications = p3.notifications,
+                notifications = visibleNotifications,
                 auditLogs = p4.audits,
                 syncQueue = p4.queue,
                 securityPrefs = p4.prefs,
@@ -287,18 +289,39 @@ class RentBillBookViewModel(
         viewModelScope.launch {
             if (_isSyncing.value) return@launch
             _isSyncing.value = true
-            val res = repository.syncNow(landlordId)
-            _attachmentErrors.value = repository.getAllDocumentUploadErrors()
+            val currentState = uiState.value
+            val needsRepairPass = showFeedback && (
+                currentState.syncSummary.attentionCount > 0 ||
+                    currentState.payments.any { it.syncStatus != "SYNCED" }
+                )
+            val res = withContext(Dispatchers.IO) {
+                if (needsRepairPass) {
+                    repository.repairAndReconcilePaymentSync(landlordId)
+                } else {
+                    repository.syncNow(landlordId)
+                }
+            }
             _isSyncing.value = false
             res.onSuccess {
                 if (showFeedback) {
                     val summary = uiState.value.syncSummary
-                    if (summary.failedCount == 0) {
-                        showMessage("Synced with cloud.")
-                    } else {
-                        val reason = summary.lastError?.takeIf { it.isNotBlank() }
-                            ?: "check your internet connection and retry."
-                        showMessage("Sync incomplete (${summary.failedCount} failed): $reason")
+                    when {
+                        summary.attentionCount > 0 -> {
+                            val reason = summary.lastError?.takeIf { it.isNotBlank() }
+                                ?: "Please review conflicting sync items."
+                            showMessage("Sync attention required (${summary.attentionCount}): $reason")
+                        }
+                        summary.failedCount > 0 -> {
+                            val reason = summary.lastError?.takeIf { it.isNotBlank() }
+                                ?: "check your internet connection and retry."
+                            showMessage("Sync incomplete (${summary.failedCount} failed): $reason")
+                        }
+                        summary.pendingCount > 0 -> {
+                            showMessage("Sync in progress (${summary.pendingCount} pending).")
+                        }
+                        else -> {
+                            showMessage("Synced with cloud.")
+                        }
                     }
                 }
             }.onFailure { err ->
@@ -834,7 +857,12 @@ class RentBillBookViewModel(
     }
 
     fun markAllNotificationsRead() {
-        viewModelScope.launch { repository.markAllNotificationsRead(landlordId) }
+        viewModelScope.launch {
+            val markedCount = repository.markAllNotificationsRead(landlordId)
+            if (markedCount > 0) {
+                showMessage("All notifications marked as read.")
+            }
+        }
     }
 
     fun updateProfile(
@@ -1015,8 +1043,7 @@ class RentBillBookViewModel(
                     landlordId = landlordId,
                     inspection = inspection,
                     mode = mode,
-                    confirmOverwrite = confirmOverwrite,
-                    uploadRestoredFilesToCloud = true
+                    confirmOverwrite = confirmOverwrite
                 ) { progress ->
                     _backupProgress.value = progress
                 }
@@ -1028,80 +1055,6 @@ class RentBillBookViewModel(
                     phase = BackupProgressPhase.FAILED,
                     message = err.message ?: "Restore failed."
                 )
-            }
-            onDone(res)
-        }
-    }
-
-    fun retryPendingCloudUploads(onDone: (Result<Pair<Int, Int>>) -> Unit = {}) {
-        viewModelScope.launch {
-            if (_isSyncing.value) return@launch
-            _isSyncing.value = true
-            _attachmentUploadProgress.value = AttachmentUploadProgress(
-                currentIndex = 0,
-                totalCount = 1,
-                currentFileName = "Preparing attachments…"
-            )
-            val res = withContext(Dispatchers.IO) {
-                repository.retryPendingDocumentUploadsDetailed(landlordId) { progress ->
-                    _attachmentUploadProgress.value = progress
-                }
-            }
-            _attachmentUploadProgress.value = null
-            _attachmentErrors.value = repository.getAllDocumentUploadErrors()
-            _isSyncing.value = false
-            res.onSuccess { batch: AttachmentSyncBatchResult ->
-                val uploaded = batch.uploadedCount
-                val failed = batch.failedCount
-                val msg = when {
-                    uploaded == 0 && failed == 0 ->
-                        "All attachments are already synced to cloud storage."
-                    failed == 0 ->
-                        "Uploaded $uploaded attachment${if (uploaded == 1) "" else "s"} successfully."
-                    else -> {
-                        val reason = batch.firstErrorSummary ?: "Upload failed."
-                        "Uploaded $uploaded attachment${if (uploaded == 1) "" else "s"}. $failed failed: $reason"
-                    }
-                }
-                showMessage(msg)
-            }.onFailure { err ->
-                showMessage(err.localizedMessage ?: "Cloud attachment sync failed.")
-            }
-            onDone(res.map { it.uploadedCount to it.failedCount })
-        }
-    }
-
-    fun retrySingleDocumentUpload(
-        documentId: String,
-        onDone: (Result<AttachmentSyncBatchResult>) -> Unit = {}
-    ) {
-        viewModelScope.launch {
-            if (_isSyncing.value) return@launch
-            _isSyncing.value = true
-            _attachmentUploadProgress.value = AttachmentUploadProgress(
-                currentIndex = 0,
-                totalCount = 1,
-                currentFileName = "Uploading attachment…"
-            )
-            val res = withContext(Dispatchers.IO) {
-                repository.retrySingleDocumentUpload(landlordId, documentId) { progress ->
-                    _attachmentUploadProgress.value = progress
-                }
-            }
-            _attachmentUploadProgress.value = null
-            _attachmentErrors.value = repository.getAllDocumentUploadErrors()
-            _isSyncing.value = false
-            res.onSuccess { batch ->
-                if (batch.failedCount == 0 && batch.uploadedCount > 0) {
-                    showMessage("Uploaded ${batch.uploadedCount} attachment successfully.")
-                } else if (batch.failedCount > 0) {
-                    val reason = batch.firstErrorSummary ?: "Upload failed."
-                    showMessage("Upload failed: $reason")
-                } else {
-                    showMessage("Attachment is already synced.")
-                }
-            }.onFailure { err ->
-                showMessage(err.localizedMessage ?: "Upload failed.")
             }
             onDone(res)
         }

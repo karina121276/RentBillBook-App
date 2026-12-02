@@ -26,10 +26,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import com.thecorporatedeveloper.rentbillbook.ads.AdsterraOffersSection
-import com.thecorporatedeveloper.rentbillbook.ads.AdsterraPlacementIds
-import com.thecorporatedeveloper.rentbillbook.ads.InMobiAdConfig
-import com.thecorporatedeveloper.rentbillbook.ads.InMobiBannerAd
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbErrorState
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.ShimmerListScreen
 import androidx.compose.material.icons.Icons
@@ -109,6 +105,12 @@ enum class PaymentHistoryStatusDisplay {
     REVERSED
 }
 
+enum class PaymentSyncBadgeState {
+    SYNCED,
+    PENDING_SYNC,
+    SYNC_CONFLICT
+}
+
 data class PaymentHistorySummary(
     val totalReceivedPaise: Long,
     val totalCount: Int,
@@ -121,6 +123,7 @@ data class PaymentHistorySummary(
  * Pure filtering and summary helpers for PaymentHistoryScreen.
  * Ensures month filtering strictly uses paymentDate (never createdAt),
  * pending sync reflects both PaymentEntity.syncStatus and active SyncQueue items,
+ * financial status (Received/Reversed) is clearly separated from cloud sync status,
  * and reversed payments are never counted as successful collections.
  */
 object PaymentHistoryFilters {
@@ -130,12 +133,27 @@ object PaymentHistoryFilters {
             .filter { it.entityType == "PAYMENT" && it.syncStatus != "SYNCED" }
             .mapTo(HashSet()) { it.entityId }
 
+    fun conflictPaymentIds(syncQueue: List<SyncQueueEntity>): Set<String> =
+        syncQueue
+            .filter { it.entityType == "PAYMENT" && it.syncStatus == "NEEDS_ATTENTION" }
+            .mapTo(HashSet()) { it.entityId }
+
     fun isReversed(payment: PaymentEntity): Boolean =
         payment.paymentStatus.equals("REVERSED", ignoreCase = true) ||
             payment.paymentStatus.equals("REJECTED", ignoreCase = true)
 
     fun isPendingSync(payment: PaymentEntity, pendingSyncIds: Set<String>): Boolean =
         !isReversed(payment) && (payment.syncStatus != "SYNCED" || payment.paymentId in pendingSyncIds)
+
+    fun syncBadgeState(
+        payment: PaymentEntity,
+        pendingSyncIds: Set<String>,
+        conflictIds: Set<String> = emptySet()
+    ): PaymentSyncBadgeState = when {
+        payment.syncStatus == "NEEDS_ATTENTION" || payment.paymentId in conflictIds -> PaymentSyncBadgeState.SYNC_CONFLICT
+        payment.syncStatus != "SYNCED" || payment.paymentId in pendingSyncIds -> PaymentSyncBadgeState.PENDING_SYNC
+        else -> PaymentSyncBadgeState.SYNCED
+    }
 
     fun isReceivedCollection(payment: PaymentEntity): Boolean =
         !isReversed(payment) &&
@@ -231,6 +249,9 @@ fun PaymentHistoryScreen(
     val propsById = remember(state.properties) { state.properties.associateBy { it.propertyId } }
     val pendingSyncIds = remember(state.syncQueue) {
         PaymentHistoryFilters.pendingSyncPaymentIds(state.syncQueue)
+    }
+    val conflictIds = remember(state.syncQueue) {
+        PaymentHistoryFilters.conflictPaymentIds(state.syncQueue)
     }
 
     val scopedPayments = remember(
@@ -423,25 +444,16 @@ fun PaymentHistoryScreen(
                         val unitName = unitsById[pay.unitId]?.unitName ?: "Unit"
                         val tenantName = tenantsById[pay.tenantId]?.fullName ?: "Tenant"
                         val cardStatus = PaymentHistoryFilters.cardStatus(pay, pendingSyncIds)
+                        val syncBadge = PaymentHistoryFilters.syncBadgeState(pay, pendingSyncIds, conflictIds)
                         PaymentHistoryCard(
                             payment = pay,
                             unitName = unitName,
                             tenantName = tenantName,
                             statusDisplay = cardStatus,
+                            syncBadgeState = syncBadge,
                             onClick = { onOpenPaymentDetails(pay.paymentId) }
                         )
                     }
-                }
-
-                item(key = "ad_banner_payments") {
-                    InMobiBannerAd(
-                        placementId = InMobiAdConfig.BANNER_PLACEMENT_ID,
-                        screenTag = "payments"
-                    )
-                }
-
-                item(key = "ad_offers_payments") {
-                    AdsterraOffersSection(placementId = AdsterraPlacementIds.PAYMENTS_OFFERS)
                 }
             }
                 }
@@ -699,6 +711,7 @@ private fun PaymentHistoryCard(
     unitName: String,
     tenantName: String,
     statusDisplay: PaymentHistoryStatusDisplay,
+    syncBadgeState: PaymentSyncBadgeState = PaymentSyncBadgeState.SYNCED,
     onClick: () -> Unit
 ) {
     val isReversed = statusDisplay == PaymentHistoryStatusDisplay.REVERSED
@@ -801,7 +814,15 @@ private fun PaymentHistoryCard(
                     fontWeight = FontWeight.ExtraBold
                 )
                 Spacer(Modifier.height(6.dp))
-                PaymentHistoryStatusBadge(statusDisplay = statusDisplay)
+                // Financial payment status is always shown distinctly from cloud sync status
+                PaymentFinancialStatusBadge(isReversed = isReversed)
+                if (!isReversed && syncBadgeState != PaymentSyncBadgeState.SYNCED) {
+                    Spacer(Modifier.height(4.dp))
+                    PaymentSyncStatusPill(
+                        syncState = syncBadgeState,
+                        modifier = Modifier.testTag("payment_sync_badge_${payment.paymentId}")
+                    )
+                }
             }
         }
     }
@@ -815,33 +836,60 @@ private data class PaymentStatusBadgeStyle(
 )
 
 @Composable
-private fun PaymentHistoryStatusBadge(
-    statusDisplay: PaymentHistoryStatusDisplay
+private fun PaymentFinancialStatusBadge(
+    isReversed: Boolean
 ) {
-    val style = when (statusDisplay) {
-        PaymentHistoryStatusDisplay.ACCEPTED -> PaymentStatusBadgeStyle(
-            bg = SoftGreenSurface,
-            fg = StatusGreen,
-            icon = Icons.Filled.CheckCircle,
-            label = "Accepted"
-        )
-        PaymentHistoryStatusDisplay.PENDING_SYNC -> PaymentStatusBadgeStyle(
-            bg = SoftOrangeSurface,
-            fg = StatusOrange,
-            icon = Icons.Filled.Sync,
-            label = "Pending Sync"
-        )
-        PaymentHistoryStatusDisplay.REVERSED -> PaymentStatusBadgeStyle(
+    val style = if (isReversed) {
+        PaymentStatusBadgeStyle(
             bg = SoftRedSurface,
             fg = StatusRed,
             icon = Icons.Filled.Cancel,
             label = "Reversed"
         )
+    } else {
+        PaymentStatusBadgeStyle(
+            bg = SoftGreenSurface,
+            fg = StatusGreen,
+            icon = Icons.Filled.CheckCircle,
+            label = "Received"
+        )
     }
+    PaymentPillSurface(style)
+}
+
+@Composable
+private fun PaymentSyncStatusPill(
+    syncState: PaymentSyncBadgeState,
+    modifier: Modifier = Modifier
+) {
+    val style = when (syncState) {
+        PaymentSyncBadgeState.SYNC_CONFLICT -> PaymentStatusBadgeStyle(
+            bg = SoftRedSurface,
+            fg = StatusRed,
+            icon = Icons.Filled.Cancel,
+            label = "Sync Conflict"
+        )
+        PaymentSyncBadgeState.PENDING_SYNC -> PaymentStatusBadgeStyle(
+            bg = SoftOrangeSurface,
+            fg = StatusOrange,
+            icon = Icons.Filled.Sync,
+            label = "Pending Sync"
+        )
+        PaymentSyncBadgeState.SYNCED -> return
+    }
+    PaymentPillSurface(style = style, modifier = modifier)
+}
+
+@Composable
+private fun PaymentPillSurface(
+    style: PaymentStatusBadgeStyle,
+    modifier: Modifier = Modifier
+) {
     val (bg, fg, icon, label) = style
     Surface(
         shape = RoundedCornerShape(50),
-        color = bg
+        color = bg,
+        modifier = modifier
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),

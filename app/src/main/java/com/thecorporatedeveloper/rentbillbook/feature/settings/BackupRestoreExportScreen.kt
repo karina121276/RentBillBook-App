@@ -114,8 +114,6 @@ fun BackupRestoreExportScreen(
     val backupProgress by viewModel.backupProgress.collectAsStateWithLifecycle()
     val latestBackupReport by viewModel.latestBackupReport.collectAsStateWithLifecycle()
     val latestRestoreReport by viewModel.latestRestoreReport.collectAsStateWithLifecycle()
-    val attachmentUploadProgress by viewModel.attachmentUploadProgress.collectAsStateWithLifecycle()
-    val attachmentErrors by viewModel.attachmentErrors.collectAsStateWithLifecycle()
 
     var selectedBackupName by remember { mutableStateOf<String?>(null) }
     var inspectionSummary by remember { mutableStateOf<UnifiedBackupInspectionSummary?>(null) }
@@ -181,14 +179,6 @@ fun BackupRestoreExportScreen(
         DateUtils.formatEpochToDisplay(state.securityPrefs.lastBackupEpochMs)
     } else {
         stringResource(R.string.backup_never)
-    }
-
-    val pendingCloudDocs = remember(state.documents) {
-        state.documents.count { it.uploadStatus in setOf("LOCAL_ONLY", "PENDING_UPLOAD", "FAILED", "UPLOADING") }
-    }
-    val latestAttachmentError = remember(state.documents, attachmentErrors) {
-        state.documents.firstOrNull { it.uploadStatus == "FAILED" }?.let { attachmentErrors[it.documentId] }
-            ?: attachmentErrors.values.firstOrNull()
     }
 
     val activeProgressVisible = isBusy || (
@@ -260,83 +250,6 @@ fun BackupRestoreExportScreen(
                             } else {
                                 LinearProgressIndicator(
                                     modifier = Modifier.fillMaxWidth(),
-                                    color = BrandBlue
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (pendingCloudDocs > 0 || attachmentUploadProgress != null) {
-                    val uploadProg = attachmentUploadProgress
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("pending_cloud_uploads_card"),
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (!latestAttachmentError.isNullOrBlank() && uploadProg == null) SoftRedSurface else SettingsAmberSurface,
-                        border = BorderStroke(
-                            1.dp,
-                            if (!latestAttachmentError.isNullOrBlank() && uploadProg == null) StatusRed.copy(alpha = 0.35f) else SettingsAmberBorder
-                        )
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.CloudQueue,
-                                    contentDescription = null,
-                                    tint = if (!latestAttachmentError.isNullOrBlank() && uploadProg == null) StatusRed else StatusOrange,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = if (uploadProg != null) {
-                                            "Uploading ${uploadProg.currentFileName} (${(uploadProg.currentIndex + 1).coerceAtMost(uploadProg.totalCount.coerceAtLeast(1))}/${uploadProg.totalCount.coerceAtLeast(1)})"
-                                        } else {
-                                            "$pendingCloudDocs attachment(s) pending cloud sync"
-                                        },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = NavyPrimary,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = when {
-                                            uploadProg != null -> "Transferring file to Firebase Storage…"
-                                            !latestAttachmentError.isNullOrBlank() -> latestAttachmentError
-                                            else -> "Stored safely on device; retry upload when online."
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (!latestAttachmentError.isNullOrBlank() && uploadProg == null) StatusRed else TextSecondary,
-                                        modifier = Modifier.testTag("pending_cloud_uploads_subtitle")
-                                    )
-                                }
-                                TextButton(
-                                    enabled = !isBusy && !state.isSyncing && uploadProg == null,
-                                    onClick = { viewModel.retryPendingCloudUploads() },
-                                    modifier = Modifier.testTag("retry_cloud_uploads_button")
-                                ) {
-                                    Text(
-                                        text = if (uploadProg != null) "Syncing…" else "Sync Now",
-                                        fontWeight = FontWeight.Bold,
-                                        color = NavyPrimary
-                                    )
-                                }
-                            }
-                            if (uploadProg != null) {
-                                Spacer(Modifier.height(8.dp))
-                                LinearProgressIndicator(
-                                    progress = { uploadProg.fraction },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("attachment_upload_progress_bar"),
                                     color = BrandBlue
                                 )
                             }
@@ -1110,17 +1023,31 @@ private fun RestoreVerificationReportCard(
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Restored ${report.totalRestoredRecords} record(s): ${report.restoredCounts.properties} properties, ${report.restoredCounts.units} units, ${report.restoredCounts.tenants} tenants, ${report.restoredCounts.bills} bills, ${report.restoredCounts.payments} payments, ${report.restoredCounts.documents} documents",
+                text = "Restored ${report.totalRestoredRecords} record(s): ${report.restoredCounts.properties} properties, ${report.restoredCounts.units} units, ${report.restoredCounts.tenants} tenants, ${report.restoredCounts.bills} bills, ${report.restoredCounts.payments} payments, ${report.restoredCounts.paymentAllocations} allocations, ${report.restoredCounts.documents} documents",
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "Attachments restored: ${report.attachmentsRestored} / ${report.attachmentsExpected} • Cloud synced: ${report.attachmentsUploadedToCloud} • Queued: ${report.attachmentsQueuedForCloud}",
+                text = "Attachments restored locally: ${report.attachmentsRestored} / ${report.attachmentsExpected}",
                 style = MaterialTheme.typography.labelMedium,
                 color = NavyPrimary,
                 fontWeight = FontWeight.SemiBold
             )
+            if (report.reconciliationReport.totalPaymentsRestored > 0) {
+                Spacer(Modifier.height(4.dp))
+                val rec = report.reconciliationReport
+                Text(
+                    text = if (rec.isFinanciallyConsistent) {
+                        "Financial integrity verified: ${rec.totalPaymentsRestored} payments & ${rec.totalAllocationsRestored} allocations queued for cloud sync."
+                    } else {
+                        "Reconciliation warnings: ${rec.missingDependencies.size + rec.integrityWarnings.size} issue(s) detected."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (rec.isFinanciallyConsistent) StatusGreen else StatusOrange,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
 
             if (report.missingOrFailedAttachments.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))

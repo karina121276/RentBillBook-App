@@ -3,7 +3,9 @@ package com.thecorporatedeveloper.rentbillbook.data.repository
 import android.content.Context
 import com.thecorporatedeveloper.rentbillbook.core.common.DateUtils
 import com.thecorporatedeveloper.rentbillbook.core.common.MoneyFormatter
+import com.thecorporatedeveloper.rentbillbook.core.common.NotificationContract
 import com.thecorporatedeveloper.rentbillbook.core.common.NotificationHelper
+import com.thecorporatedeveloper.rentbillbook.core.common.NotificationTypes
 import com.thecorporatedeveloper.rentbillbook.core.database.AuditLogEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.BillEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.BillLineItemEntity
@@ -36,7 +38,6 @@ import com.thecorporatedeveloper.rentbillbook.core.database.TenancyReminderEntit
 import com.thecorporatedeveloper.rentbillbook.core.database.TenantEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.UnitEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.UserDeviceEntity
-import com.thecorporatedeveloper.rentbillbook.core.firebase.FirebaseStorageService
 import com.thecorporatedeveloper.rentbillbook.core.firebase.FirestoreSyncService
 import com.thecorporatedeveloper.rentbillbook.core.reminder.MonthlyReminderScheduler
 import com.thecorporatedeveloper.rentbillbook.core.reminder.ReminderEngine
@@ -102,11 +103,10 @@ class RentBillBookRepository(
     private val context: Context,
     private val db: RentBillBookDatabase,
     private val syncService: FirestoreSyncService,
-    private val securityManager: PinSecurityManager,
-    private val storageService: FirebaseStorageService = FirebaseStorageService(context.applicationContext)
+    private val securityManager: PinSecurityManager
 ) {
     val backupZipManager: BackupZipManager by lazy {
-        BackupZipManager(context.applicationContext, db, storageService, securityManager)
+        BackupZipManager(context.applicationContext, db, securityManager)
     }
 
     private val isoDateRegex = Regex("^\\d{4}-\\d{2}-\\d{2}$")
@@ -230,35 +230,100 @@ class RentBillBookRepository(
         title: String,
         message: String,
         type: String,
-        relatedEntityId: String? = null
+        relatedEntityId: String? = null,
+        notificationId: String = uuid("ntf"),
+        relatedEntityType: String? = null,
+        propertyId: String? = null,
+        unitId: String? = null,
+        tenantId: String? = null,
+        tenancyId: String? = null,
+        billId: String? = null,
+        paymentId: String? = null,
+        billingPeriod: String? = null,
+        createdAt: Long = System.currentTimeMillis(),
+        showSystemTray: Boolean = true
     ) {
+        if (!NotificationTypes.isAllowed(type)) return
+        val existing = db.documentNotificationSyncDao().getNotification(landlordId, notificationId)
+        if (existing != null && !existing.isResolved && existing.notificationType == NotificationTypes.PAYMENT_RECEIVED) {
+            // Strict duplicate prevention for identical payment receipts
+            return
+        }
         val notif = NotificationEntity(
-            notificationId = uuid("ntf"),
+            notificationId = notificationId,
             landlordId = landlordId,
             title = title,
             message = message,
             notificationType = type,
             relatedEntityId = relatedEntityId,
             isRead = false,
-            createdAt = System.currentTimeMillis()
+            createdAt = createdAt,
+            relatedEntityType = relatedEntityType,
+            propertyId = propertyId,
+            unitId = unitId,
+            tenantId = tenantId,
+            tenancyId = tenancyId,
+            billId = billId,
+            paymentId = paymentId,
+            billingPeriod = billingPeriod,
+            isResolved = false
         )
         db.documentNotificationSyncDao().upsertNotification(notif)
         enqueue(
             landlordId,
             "NOTIFICATION",
             notif.notificationId,
-            "CREATE",
-            JSONObject().apply {
-                put("title", title)
-                put("message", message)
-                put("notificationType", type)
-                if (relatedEntityId != null) put("relatedEntityId", relatedEntityId)
-                put("read", false)
-            }
+            if (existing == null) "CREATE" else "UPDATE",
+            buildNotificationSyncPayload(notif, isCreate = existing == null)
         )
-        val prefs = securityManager.preferencesFlow.first()
-        if (prefs.notificationsEnabled) {
-            NotificationHelper.showLocalNotification(context, title, message)
+        if (showSystemTray) {
+            val prefs = securityManager.preferencesFlow.first()
+            if (prefs.notificationsEnabled && type == NotificationTypes.PAYMENT_RECEIVED) {
+                val targetPaymentId = paymentId ?: relatedEntityId ?: notif.notificationId
+                NotificationHelper.showPaymentReceivedNotification(
+                    context = context,
+                    title = title,
+                    message = message,
+                    paymentId = targetPaymentId,
+                    notificationId = notif.notificationId
+                )
+            }
+        }
+    }
+
+    private fun buildNotificationSyncPayload(notif: NotificationEntity, isCreate: Boolean): JSONObject {
+        return JSONObject().apply {
+            if (isCreate) {
+                put("title", notif.title)
+                put("message", notif.message)
+                put("notificationType", notif.notificationType)
+                notif.relatedEntityId?.let { put("relatedEntityId", it) }
+                notif.relatedEntityType?.let { put("relatedEntityType", it) }
+                notif.propertyId?.let { put("propertyId", it) }
+                notif.unitId?.let { put("unitId", it) }
+                notif.tenantId?.let { put("tenantId", it) }
+                notif.tenancyId?.let { put("tenancyId", it) }
+                notif.billId?.let { put("billId", it) }
+                notif.paymentId?.let { put("paymentId", it) }
+                notif.billingPeriod?.let { put("billingPeriod", it) }
+                put("read", notif.isRead)
+                put("resolved", notif.isResolved)
+            } else {
+                put("read", notif.isRead)
+                put("resolved", notif.isResolved)
+                put("message", notif.message)
+            }
+        }
+    }
+
+    private fun formatFullMonthName(isoDate: String): String {
+        return try {
+            val inFmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+            val outFmt = java.text.SimpleDateFormat("MMMM", java.util.Locale.ENGLISH)
+            val parsed = inFmt.parse(isoDate.take(10))
+            if (parsed != null) outFmt.format(parsed) else isoDate.take(7)
+        } catch (_: Exception) {
+            isoDate.take(7)
         }
     }
 
@@ -402,6 +467,27 @@ class RentBillBookRepository(
     }
 
     /**
+     * Safely repairs any stuck or unsynced payments/allocations after a backup restore by:
+     * 1. Creating a local ZIP safety backup first (preserving original data before any repair).
+     * 2. Re-enqueuing any locally stored bills, payments, or allocations missing from Firestore
+     *    without altering amounts or original IDs.
+     * 3. Running authoritative dependency-ordered Firestore reconciliation.
+     */
+    suspend fun repairAndReconcilePaymentSync(landlordId: String): Result<Int> {
+        // Step 1: Create local safety backup prior to repairing sync state
+        runCatching {
+            backupZipManager.createCompleteZipBackup(
+                landlordId = landlordId,
+                recordTimestamp = false
+            )
+        }
+        val deviceId = securityManager.getOrCreateDeviceId()
+        val res = syncService.repairAndReconcileFinancialSync(landlordId, deviceId)
+        reconcileAndProcessReminders(landlordId, emitDueNotifications = false)
+        return res
+    }
+
+    /**
      * Reconciles all active/inactive tenancies against ReminderEngine, persists & queues synced
      * reminder state changes, cancels obsolete notifications, optionally emits due 11 AM / 5 PM
      * local notifications, and reschedules the next WorkManager trigger.
@@ -473,41 +559,243 @@ class RentBillBookRepository(
             NotificationHelper.cancelReminderNotification(context, tenancyId, cycleKey)
         }
 
-        if (emitDueNotifications && result.dispatches.isNotEmpty()) {
-            val prefs = securityManager.preferencesFlow.first()
-            result.dispatches.forEach { directive ->
-                val notifType = if (directive.stage == ReminderEngine.STAGE_READING_PENDING) {
-                    "READING_REMINDER"
-                } else {
-                    "BILL_REMINDER"
-                }
-                val notifEntity = NotificationEntity(
-                    notificationId = uuid("ntf"),
-                    landlordId = landlordId,
-                    title = directive.title,
-                    message = directive.message,
-                    notificationType = notifType,
-                    relatedEntityId = directive.reminder.reminderId,
-                    isRead = false,
-                    createdAt = nowMillis
-                )
-                db.documentNotificationSyncDao().upsertNotification(notifEntity)
+        // Remove any legacy unsupported notification types so only the 4 permitted categories exist
+        db.documentNotificationSyncDao().deleteUnsupportedNotifications(landlordId)
+
+        val unitsById = units.associateBy { it.unitId }
+        val tenantsById = tenants.associateBy { it.tenantId }
+        val currentReminders = db.reminderDao().getReminders(landlordId)
+        val existingNotifs = db.documentNotificationSyncDao().getNotifications(landlordId)
+        val existingNotifsById = existingNotifs.associateBy { it.notificationId }.toMutableMap()
+        val prefs = securityManager.preferencesFlow.first()
+        val todayIso = ReminderEngine.formatLocalIsoDate(nowMillis, timeZone)
+        val activeSlot = ReminderEngine.currentDailySlot(nowMillis, timeZone)
+
+        suspend fun resolveNotificationIfActive(notifId: String, triggerWorker: Boolean = false) {
+            val existing = existingNotifsById[notifId] ?: return
+            if (!existing.isResolved) {
+                val resolved = existing.copy(isResolved = true, isRead = true)
+                db.documentNotificationSyncDao().upsertNotification(resolved)
+                existingNotifsById[notifId] = resolved
                 enqueue(
                     landlordId = landlordId,
                     entityType = "NOTIFICATION",
-                    entityId = notifEntity.notificationId,
-                    opType = "CREATE",
+                    entityId = notifId,
+                    opType = "UPDATE",
                     payload = JSONObject().apply {
-                        put("title", notifEntity.title)
-                        put("message", notifEntity.message)
-                        put("notificationType", notifEntity.notificationType)
-                        put("relatedEntityId", notifEntity.relatedEntityId)
-                        put("read", false)
+                        put("read", true)
+                        put("resolved", true)
                     },
+                    triggerWorker = triggerWorker
+                )
+            }
+        }
+
+        suspend fun ensureReminderNotification(
+            notifId: String,
+            type: String,
+            title: String,
+            message: String,
+            relatedEntityId: String,
+            relatedEntityType: String,
+            propertyId: String?,
+            unitId: String?,
+            tenantId: String?,
+            tenancyId: String?,
+            billId: String?,
+            billingPeriod: String?,
+            bumpUnreadForScheduledDispatch: Boolean = false,
+            triggerWorker: Boolean = false
+        ) {
+            val existing = existingNotifsById[notifId]
+            when {
+                existing == null -> {
+                    val created = NotificationEntity(
+                        notificationId = notifId,
+                        landlordId = landlordId,
+                        title = title,
+                        message = message,
+                        notificationType = type,
+                        relatedEntityId = relatedEntityId,
+                        isRead = false,
+                        createdAt = nowMillis,
+                        relatedEntityType = relatedEntityType,
+                        propertyId = propertyId,
+                        unitId = unitId,
+                        tenantId = tenantId,
+                        tenancyId = tenancyId,
+                        billId = billId,
+                        paymentId = null,
+                        billingPeriod = billingPeriod,
+                        isResolved = false
+                    )
+                    db.documentNotificationSyncDao().upsertNotification(created)
+                    existingNotifsById[notifId] = created
+                    enqueue(
+                        landlordId = landlordId,
+                        entityType = "NOTIFICATION",
+                        entityId = notifId,
+                        opType = "CREATE",
+                        payload = buildNotificationSyncPayload(created, isCreate = true),
+                        triggerWorker = triggerWorker
+                    )
+                }
+                existing.isResolved || bumpUnreadForScheduledDispatch -> {
+                    val updated = existing.copy(
+                        title = title,
+                        message = message,
+                        isRead = false,
+                        isResolved = false,
+                        createdAt = nowMillis,
+                        relatedEntityId = relatedEntityId,
+                        relatedEntityType = relatedEntityType,
+                        propertyId = propertyId,
+                        unitId = unitId,
+                        tenantId = tenantId,
+                        tenancyId = tenancyId,
+                        billId = billId,
+                        billingPeriod = billingPeriod
+                    )
+                    db.documentNotificationSyncDao().upsertNotification(updated)
+                    existingNotifsById[notifId] = updated
+                    enqueue(
+                        landlordId = landlordId,
+                        entityType = "NOTIFICATION",
+                        entityId = notifId,
+                        opType = "UPDATE",
+                        payload = buildNotificationSyncPayload(updated, isCreate = false),
+                        triggerWorker = triggerWorker
+                    )
+                }
+                existing.message != message || existing.title != title -> {
+                    val updated = existing.copy(
+                        title = title,
+                        message = message,
+                        propertyId = propertyId ?: existing.propertyId,
+                        unitId = unitId ?: existing.unitId,
+                        tenantId = tenantId ?: existing.tenantId,
+                        tenancyId = tenancyId ?: existing.tenancyId,
+                        billId = billId ?: existing.billId,
+                        billingPeriod = billingPeriod ?: existing.billingPeriod
+                    )
+                    db.documentNotificationSyncDao().upsertNotification(updated)
+                    existingNotifsById[notifId] = updated
+                    enqueue(
+                        landlordId = landlordId,
+                        entityType = "NOTIFICATION",
+                        entityId = notifId,
+                        opType = "UPDATE",
+                        payload = buildNotificationSyncPayload(updated, isCreate = false),
+                        triggerWorker = triggerWorker
+                    )
+                }
+            }
+        }
+
+        // 1) Reconcile Type 2 (Record Reading Reminder) & Type 3 (Generate Bill Reminder) in-app records
+        val activeReadingNotifIds = mutableSetOf<String>()
+        val activeBillNotifIds = mutableSetOf<String>()
+        currentReminders.forEach { rem ->
+            val unit = unitsById[rem.unitId]
+            val tenant = tenantsById[rem.tenantId]
+            val unitName = unit?.unitName ?: "Unit"
+            val tenantSuffix = tenant?.fullName?.takeIf { it.isNotBlank() }?.let { " – $it" } ?: ""
+            val readingNotifId = NotificationContract.readingReminderNotificationId(rem.tenancyId, rem.cycleKey)
+            val billNotifId = NotificationContract.billReminderNotificationId(rem.tenancyId, rem.cycleKey)
+
+            when (rem.stage) {
+                ReminderEngine.STAGE_READING_PENDING -> {
+                    activeReadingNotifIds.add(readingNotifId)
+                    val dueMonthFull = formatFullMonthName(rem.dueDate)
+                    ensureReminderNotification(
+                        notifId = readingNotifId,
+                        type = NotificationTypes.READING_REMINDER,
+                        title = "Reading Reminder",
+                        message = "Please record $dueMonthFull electricity reading for $unitName$tenantSuffix.",
+                        relatedEntityId = rem.reminderId,
+                        relatedEntityType = "TENANCY_REMINDER",
+                        propertyId = rem.propertyId,
+                        unitId = rem.unitId,
+                        tenantId = rem.tenantId,
+                        tenancyId = rem.tenancyId,
+                        billId = null,
+                        billingPeriod = rem.billingPeriodStart.take(7)
+                    )
+                    resolveNotificationIfActive(billNotifId)
+                }
+                ReminderEngine.STAGE_BILL_PENDING -> {
+                    resolveNotificationIfActive(readingNotifId)
+                    activeBillNotifIds.add(billNotifId)
+                    val billMonthFull = formatFullMonthName(rem.billingPeriodStart)
+                    ensureReminderNotification(
+                        notifId = billNotifId,
+                        type = NotificationTypes.BILL_REMINDER,
+                        title = "Bill Ready to Generate",
+                        message = "$billMonthFull bill is ready to generate for $unitName$tenantSuffix.",
+                        relatedEntityId = rem.reminderId,
+                        relatedEntityType = "TENANCY_REMINDER",
+                        propertyId = rem.propertyId,
+                        unitId = rem.unitId,
+                        tenantId = rem.tenantId,
+                        tenancyId = rem.tenancyId,
+                        billId = null,
+                        billingPeriod = rem.billingPeriodStart.take(7)
+                    )
+                }
+                else -> {
+                    resolveNotificationIfActive(readingNotifId)
+                    resolveNotificationIfActive(billNotifId)
+                }
+            }
+        }
+        // Resolve any orphaned Reading / Bill reminders no longer backed by an active pending tenancy cycle
+        existingNotifsById.values.toList().forEach { n ->
+            if (!n.isResolved) {
+                if (n.notificationType == NotificationTypes.READING_REMINDER && n.notificationId !in activeReadingNotifIds) {
+                    resolveNotificationIfActive(n.notificationId)
+                } else if (n.notificationType == NotificationTypes.BILL_REMINDER && n.notificationId !in activeBillNotifIds) {
+                    resolveNotificationIfActive(n.notificationId)
+                }
+            }
+        }
+
+        // 2) Dispatch scheduled 11:00 AM / 5:00 PM Android notifications for Reading & Bill Reminders
+        if (emitDueNotifications && result.dispatches.isNotEmpty()) {
+            result.dispatches.forEach { directive ->
+                val isReading = directive.stage == ReminderEngine.STAGE_READING_PENDING
+                val notifType = if (isReading) NotificationTypes.READING_REMINDER else NotificationTypes.BILL_REMINDER
+                val notifId = if (isReading) {
+                    NotificationContract.readingReminderNotificationId(directive.tenancyId, directive.reminder.cycleKey)
+                } else {
+                    NotificationContract.billReminderNotificationId(directive.tenancyId, directive.reminder.cycleKey)
+                }
+                val tenantSuffix = directive.tenantName.takeIf { it.isNotBlank() && it != "Tenant" }?.let { " – $it" } ?: ""
+                val cardTitle = if (isReading) "Reading Reminder" else "Bill Ready to Generate"
+                val cardMessage = if (isReading) {
+                    val dueMonthFull = formatFullMonthName(directive.reminder.dueDate)
+                    "Please record $dueMonthFull electricity reading for ${directive.unitName}$tenantSuffix."
+                } else {
+                    val billMonthFull = formatFullMonthName(directive.reminder.billingPeriodStart)
+                    "$billMonthFull bill is ready to generate for ${directive.unitName}$tenantSuffix."
+                }
+                ensureReminderNotification(
+                    notifId = notifId,
+                    type = notifType,
+                    title = cardTitle,
+                    message = cardMessage,
+                    relatedEntityId = directive.reminder.reminderId,
+                    relatedEntityType = "TENANCY_REMINDER",
+                    propertyId = directive.propertyId,
+                    unitId = directive.unitId,
+                    tenantId = directive.reminder.tenantId,
+                    tenancyId = directive.tenancyId,
+                    billId = null,
+                    billingPeriod = directive.billYearMonth,
+                    bumpUnreadForScheduledDispatch = true,
                     triggerWorker = true
                 )
                 if (prefs.notificationsEnabled) {
-                    val action = if (directive.stage == ReminderEngine.STAGE_READING_PENDING) {
+                    val action = if (isReading) {
                         NotificationHelper.ACTION_RECORD_READING
                     } else {
                         NotificationHelper.ACTION_GENERATE_BILL
@@ -521,17 +809,90 @@ class RentBillBookRepository(
                         unitId = directive.unitId,
                         tenancyId = directive.tenancyId,
                         cycleKey = directive.reminder.cycleKey,
-                        billYearMonth = directive.billYearMonth
+                        billYearMonth = directive.billYearMonth,
+                        notificationId = notifId
                     )
                 }
             }
+        }
+
+        // 3) Reconcile Type 4 (Pending Payment Reminder) using authoritative BillingEngine allocations
+        val allocations = db.billingPaymentDao().getAllocations(landlordId)
+        val activePendingBillNotifIds = mutableSetOf<String>()
+        bills.forEach { bill ->
+            val ownRemaining = BillingEngine.computeBillOwnRemainingPaise(bill, allocations)
+            val notifId = NotificationContract.pendingPaymentNotificationId(bill.billId)
+            if (ownRemaining > 0L) {
+                activePendingBillNotifIds.add(notifId)
+                val tenantName = tenantsById[bill.tenantId]?.fullName ?: "Tenant"
+                val unitName = unitsById[bill.unitId]?.unitName ?: "Unit"
+                val title = "Pending Payment Reminder"
+                val message = "$tenantName ($unitName) has an outstanding balance of ${MoneyFormatter.formatRupees(ownRemaining)}. Please follow up on the pending payment."
+                ensureReminderNotification(
+                    notifId = notifId,
+                    type = NotificationTypes.PENDING_PAYMENT_REMINDER,
+                    title = title,
+                    message = message,
+                    relatedEntityId = bill.billId,
+                    relatedEntityType = "BILL",
+                    propertyId = bill.propertyId,
+                    unitId = bill.unitId,
+                    tenantId = bill.tenantId,
+                    tenancyId = bill.tenancyId,
+                    billId = bill.billId,
+                    billingPeriod = bill.billingPeriodStart.take(7)
+                )
+                if (emitDueNotifications &&
+                    activeSlot != null &&
+                    prefs.notificationsEnabled &&
+                    NotificationHelper.shouldSendPendingPaymentTrayAlert(context, bill.billId, todayIso)
+                ) {
+                    val shown = NotificationHelper.showPendingPaymentNotification(
+                        context = context,
+                        title = title,
+                        message = message,
+                        billId = bill.billId,
+                        notificationId = notifId
+                    )
+                    if (shown) {
+                        NotificationHelper.markPendingPaymentTrayAlertSent(context, bill.billId, todayIso)
+                    }
+                }
+            } else {
+                resolveNotificationIfActive(notifId)
+                NotificationHelper.cancelPendingPaymentNotification(context, bill.billId)
+                NotificationHelper.clearPendingPaymentTrayAlert(context, bill.billId)
+            }
+        }
+        // Resolve any orphaned Pending Payment reminders whose bill was deleted
+        existingNotifsById.values.toList().forEach { n ->
+            if (!n.isResolved &&
+                n.notificationType == NotificationTypes.PENDING_PAYMENT_REMINDER &&
+                n.notificationId !in activePendingBillNotifIds
+            ) {
+                resolveNotificationIfActive(n.notificationId)
+                val orphanBillId = n.billId ?: n.relatedEntityId
+                if (!orphanBillId.isNullOrBlank()) {
+                    NotificationHelper.cancelPendingPaymentNotification(context, orphanBillId)
+                    NotificationHelper.clearPendingPaymentTrayAlert(context, orphanBillId)
+                }
+            }
+        }
+
+        val effectiveNextTrigger = result.nextTriggerAtMillis ?: if (activePendingBillNotifIds.isNotEmpty()) {
+            val morningToday = ReminderEngine.epochMillisForLocalDateTime(todayIso, ReminderEngine.SLOT_MORNING_HOUR, 0, timeZone)
+            val tomorrowIso = DateUtils.addDays(todayIso, 1)
+            val morningTomorrow = ReminderEngine.epochMillisForLocalDateTime(tomorrowIso, ReminderEngine.SLOT_MORNING_HOUR, 0, timeZone)
+            if (nowMillis < morningToday) morningToday else morningTomorrow
+        } else {
+            null
         }
 
         if (scheduleWork) {
             MonthlyReminderScheduler.scheduleNextSlot(
                 context = context,
                 landlordId = landlordId,
-                nextTriggerAtMillis = result.nextTriggerAtMillis,
+                nextTriggerAtMillis = effectiveNextTrigger,
                 nowMillis = nowMillis
             )
         }
@@ -741,15 +1102,6 @@ class RentBillBookRepository(
                 if (entity.notes != null) put("notes", entity.notes)
             }
         )
-        if (isNew) {
-            addNotification(
-                landlordId,
-                "New Tenant Added",
-                "${entity.fullName} has been added to your tenant directory.",
-                "NEW_TENANT",
-                id
-            )
-        }
         return Result.success(entity)
     }
 
@@ -913,13 +1265,6 @@ class RentBillBookRepository(
                     put("refundAmountPaise", 0L)
                     put("status", "ACTIVE")
                 }
-            )
-            addNotification(
-                landlordId,
-                "Deposit Received",
-                "${MoneyFormatter.formatRupees(effectiveDepositAmount)} received from ${tenant.fullName} (${unit.unitName}).",
-                "DEPOSIT_RECEIVED",
-                deposit.depositId
             )
         }
 
@@ -1667,13 +2012,6 @@ class RentBillBookRepository(
             }
         )
         val periodLabel = DateUtils.formatStoredBillPeriodLabel(periodStart, periodEnd)
-        addNotification(
-            landlordId,
-            "Meter Reading Updated",
-            "Reading recorded for ${unit.unitName} ($periodLabel: $previousReading → $currentReading, ${calc.unitsConsumed} units).",
-            "METER_READING",
-            entity.readingId
-        )
         logAudit(
             landlordId,
             "METER_READING",
@@ -1767,13 +2105,6 @@ class RentBillBookRepository(
                 if (entity.billingPeriodEnd != null) put("billingPeriodEnd", entity.billingPeriodEnd)
                 put("correctionStatus", correctionStatus)
             }
-        )
-        addNotification(
-            landlordId,
-            "Meter Reading Updated",
-            "Reading recorded for ${unit.unitName} ($previousReading → $currentReading, ${calc.unitsConsumed} units).",
-            "METER_READING",
-            entity.readingId
         )
         reconcileAndProcessReminders(landlordId, emitDueNotifications = false)
         return Result.success(entity)
@@ -2099,14 +2430,6 @@ class RentBillBookRepository(
             )
         }
 
-        val periodLabel = DateUtils.formatStoredBillPeriodLabel(periodStart, periodEnd)
-        addNotification(
-            landlordId,
-            "Bill Generated",
-            "${unit.unitName} ($periodLabel) — ${MoneyFormatter.formatRupees(bill.totalPayablePaise)}",
-            "BILL_GENERATED",
-            billId
-        )
         logAudit(landlordId, "BILL", billId, "CREATE", newValues = snapshotJson)
         reconcileAndProcessReminders(landlordId, emitDueNotifications = false)
         return Result.success(bill)
@@ -2563,12 +2886,22 @@ class RentBillBookRepository(
             )
         }
 
+        val unitLabel = unit?.unitName?.takeIf { it.isNotBlank() } ?: "Unit"
         addNotification(
-            landlordId,
-            "Payment Received",
-            "${MoneyFormatter.formatRupees(amountPaise)} from ${tenant.fullName} (${unit?.unitName ?: ""})",
-            "PAYMENT_RECEIVED",
-            paymentId
+            landlordId = landlordId,
+            title = "Payment Received",
+            message = "${MoneyFormatter.formatRupees(amountPaise)} received from ${tenant.fullName} ($unitLabel).",
+            type = NotificationTypes.PAYMENT_RECEIVED,
+            relatedEntityId = paymentId,
+            notificationId = NotificationContract.paymentNotificationId(paymentId),
+            relatedEntityType = "PAYMENT",
+            propertyId = bill.propertyId,
+            unitId = bill.unitId,
+            tenantId = bill.tenantId,
+            tenancyId = bill.tenancyId,
+            billId = bill.billId,
+            paymentId = paymentId,
+            billingPeriod = bill.billingPeriodStart.take(7)
         )
         logAudit(
             landlordId,
@@ -2577,6 +2910,7 @@ class RentBillBookRepository(
             "CREATE",
             newValues = "{\"amountPaise\":$amountPaise,\"method\":\"$paymentMethod\",\"billId\":\"$billId\"}"
         )
+        reconcileAndProcessReminders(landlordId, emitDueNotifications = false)
         return Result.success(payment to receipt)
     }
 
@@ -2596,6 +2930,13 @@ class RentBillBookRepository(
             db.billingPaymentDao().upsertReceipt(receipt.copy(status = "VOIDED"))
             enqueue(landlordId, "RECEIPT", receipt.receiptId, "UPDATE", JSONObject().apply { put("status", "VOIDED") })
         }
+        // Reversed payments must not remain represented as successful payment receipts
+        val payNotifId = NotificationContract.paymentNotificationId(paymentId)
+        if (db.documentNotificationSyncDao().getNotification(landlordId, payNotifId) != null) {
+            db.documentNotificationSyncDao().deleteNotification(landlordId, payNotifId)
+            enqueue(landlordId, "NOTIFICATION", payNotifId, "DELETE", JSONObject())
+        }
+        NotificationHelper.cancelPaymentNotification(context, paymentId)
         enqueue(
             landlordId,
             "PAYMENT",
@@ -2607,6 +2948,7 @@ class RentBillBookRepository(
             }
         )
         logAudit(landlordId, "PAYMENT", paymentId, "REVERSAL", previousValues = "{\"status\":\"${payment.paymentStatus}\"}", newValues = "{\"status\":\"REVERSED\",\"reason\":\"$reason\"}")
+        reconcileAndProcessReminders(landlordId, emitDueNotifications = false)
         return Result.success(Unit)
     }
 
@@ -2656,23 +2998,12 @@ class RentBillBookRepository(
                 directExisting.absolutePath
             }
             localUriOrPath.isNotBlank() -> localUriOrPath
-            else -> {
-                val category = when (documentType) {
-                    "ID_PROOF" -> "tenant-documents"
-                    "AGREEMENT" -> "agreements"
-                    "METER_PHOTO" -> "meter-readings"
-                    "PAYMENT_PROOF" -> "payment-proofs"
-                    "PROPERTY_PHOTO" -> "properties"
-                    else -> "tenant-documents"
-                }
-                "landlords/$landlordId/$category/$cleanName"
-            }
+            else -> "local://$docId/$cleanName"
         }.take(500)
 
         val resolvedSize = persisted?.fileSizeBytes ?: directExisting?.length()?.takeIf { it > 0L } ?: maxOf(1L, fileSize)
         val resolvedMime = persisted?.mimeType ?: cleanMime
 
-        AttachmentStorageManager.clearDocumentUploadError(context, docId)
         val entity = DocumentEntity(
             documentId = docId,
             landlordId = landlordId,
@@ -2688,7 +3019,7 @@ class RentBillBookRepository(
             mimeType = resolvedMime,
             fileSize = resolvedSize,
             uploadedAt = now,
-            uploadStatus = "PENDING_UPLOAD"
+            uploadStatus = "LOCAL_ONLY"
         )
         db.documentNotificationSyncDao().upsertDocument(entity)
         enqueue(
@@ -2768,50 +3099,14 @@ class RentBillBookRepository(
         )
     }
 
-    suspend fun retryPendingDocumentUploads(landlordId: String): Result<Pair<Int, Int>> {
-        return try {
-            val result = syncService.retryPendingDocumentUploads(landlordId)
-            Result.success(result)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    suspend fun retryPendingDocumentUploadsDetailed(
-        landlordId: String,
-        onProgress: (com.thecorporatedeveloper.rentbillbook.core.firebase.AttachmentUploadProgress) -> Unit = {}
-    ): Result<com.thecorporatedeveloper.rentbillbook.core.firebase.AttachmentSyncBatchResult> {
-        return try {
-            val result = syncService.retryPendingDocumentUploadsDetailed(landlordId, onProgress)
-            Result.success(result)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    suspend fun retrySingleDocumentUpload(
-        landlordId: String,
-        documentId: String,
-        onProgress: (com.thecorporatedeveloper.rentbillbook.core.firebase.AttachmentUploadProgress) -> Unit = {}
-    ): Result<com.thecorporatedeveloper.rentbillbook.core.firebase.AttachmentSyncBatchResult> {
-        return try {
-            val result = syncService.retrySingleDocumentUpload(landlordId, documentId, onProgress)
-            Result.success(result)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    fun getAllDocumentUploadErrors(): Map<String, String> =
-        AttachmentStorageManager.getAllDocumentUploadErrors(context)
-
     suspend fun markNotificationRead(landlordId: String, notificationId: String) {
         db.documentNotificationSyncDao().markNotificationRead(landlordId, notificationId)
         enqueue(landlordId, "NOTIFICATION", notificationId, "UPDATE", JSONObject().apply { put("read", true) })
     }
 
-    suspend fun markAllNotificationsRead(landlordId: String) {
-        val unread = db.documentNotificationSyncDao().getNotifications(landlordId).filter { !it.isRead }
+    suspend fun markAllNotificationsRead(landlordId: String): Int {
+        val unread = db.documentNotificationSyncDao().getNotifications(landlordId)
+            .filter { !it.isRead && !it.isResolved && NotificationTypes.isAllowed(it.notificationType) }
         db.documentNotificationSyncDao().markAllNotificationsRead(landlordId)
         unread.forEach { n ->
             enqueue(
@@ -2822,6 +3117,7 @@ class RentBillBookRepository(
                 JSONObject().apply { put("read", true) }
             )
         }
+        return unread.size
     }
 
     // --- 8. COMPLETE ZIP & LEGACY JSON BACKUP & VALIDATED RESTORE ---
@@ -2852,7 +3148,6 @@ class RentBillBookRepository(
         inspection: UnifiedBackupInspectionSummary,
         mode: RestoreMode,
         confirmOverwrite: Boolean,
-        uploadRestoredFilesToCloud: Boolean = true,
         onProgress: (BackupOperationProgress) -> Unit = {}
     ): Result<CompleteRestoreReport> {
         return backupZipManager.restoreFromInspectedBackup(
@@ -2860,7 +3155,6 @@ class RentBillBookRepository(
             inspection = inspection,
             mode = mode,
             confirmOverwrite = confirmOverwrite,
-            uploadRestoredFilesToCloud = uploadRestoredFilesToCloud,
             onReconcileReminders = { reconcileAndProcessReminders(landlordId, emitDueNotifications = false) },
             onProgress = onProgress
         ).onSuccess {
@@ -3306,6 +3600,18 @@ class RentBillBookRepository(
                 }
             }
 
+            val paymentsArr = root.optJSONArray("payments") ?: JSONArray()
+            val tenantsWithRestoredPayments = HashSet<String>()
+            for (i in 0 until paymentsArr.length()) {
+                val pObj = paymentsArr.getJSONObject(i)
+                val pStatus = pObj.optString("paymentStatus", "ACCEPTED")
+                if (!pStatus.equals("REVERSED", ignoreCase = true) &&
+                    !pStatus.equals("REJECTED", ignoreCase = true)
+                ) {
+                    tenantsWithRestoredPayments.add(pObj.getString("tenantId"))
+                }
+            }
+
             val billsArr = root.optJSONArray("bills") ?: JSONArray()
             for (i in 0 until billsArr.length()) {
                 val b = billsArr.getJSONObject(i)
@@ -3337,6 +3643,10 @@ class RentBillBookRepository(
                         updatedAt = b.optLong("updatedAt", System.currentTimeMillis())
                     )
                     db.billingPaymentDao().upsertBill(entity)
+                    val replayPaymentsOnCloud = entity.tenantId in tenantsWithRestoredPayments
+                    val cloudInitialPaid = if (replayPaymentsOnCloud) 0L else entity.totalPaidPaise
+                    val cloudInitialRemaining = if (replayPaymentsOnCloud) entity.totalPayablePaise else entity.remainingAmountPaise
+                    val cloudInitialStatus = if (replayPaymentsOnCloud) "NOT_PAID" else entity.status
                     enqueue(landlordId, "BILL", id, "CREATE", JSONObject().apply {
                         put("billNumber", entity.billNumber); put("propertyId", entity.propertyId)
                         put("unitId", entity.unitId); put("tenantId", entity.tenantId); put("tenancyId", entity.tenancyId)
@@ -3345,8 +3655,11 @@ class RentBillBookRepository(
                         put("electricityAmountPaise", entity.electricityAmountPaise)
                         put("previousOutstandingPaise", entity.previousOutstandingPaise)
                         put("totalCurrentChargesPaise", entity.totalCurrentChargesPaise)
-                        put("totalPayablePaise", entity.totalPayablePaise); put("totalPaidPaise", entity.totalPaidPaise)
-                        put("remainingAmountPaise", entity.remainingAmountPaise); put("status", entity.status)
+                        put("totalPayablePaise", entity.totalPayablePaise)
+                        put("totalPaidPaise", cloudInitialPaid)
+                        put("remainingAmountPaise", cloudInitialRemaining)
+                        put("status", cloudInitialStatus)
+                        if (entity.calculationSnapshot != null) put("calculationSnapshot", entity.calculationSnapshot)
                         put("correctionVersion", entity.correctionVersion)
                     })
                     restoredBills++
@@ -3361,27 +3674,40 @@ class RentBillBookRepository(
                 val li = lineItemsArr.getJSONObject(i)
                 val id = li.getString("lineItemId")
                 if (existingLineItemIds.add(id)) {
-                    newLineItems.add(
-                        BillLineItemEntity(
-                            lineItemId = id, landlordId = landlordId,
-                            billId = li.getString("billId"),
-                            itemType = li.getString("itemType"),
-                            description = li.getString("description"),
-                            quantity = li.optLong("quantity", 1L),
-                            unitRatePaise = li.optLong("unitRatePaise", 0L),
-                            amountPaise = li.getLong("amountPaise"),
-                            referenceId = li.optString("referenceId").ifBlank { null }
-                        )
+                    val entity = BillLineItemEntity(
+                        lineItemId = id, landlordId = landlordId,
+                        billId = li.getString("billId"),
+                        itemType = li.getString("itemType"),
+                        description = li.getString("description"),
+                        quantity = li.optLong("quantity", 1L),
+                        unitRatePaise = li.optLong("unitRatePaise", 0L),
+                        amountPaise = li.getLong("amountPaise"),
+                        referenceId = li.optString("referenceId").ifBlank { null }
                     )
+                    newLineItems.add(entity)
+                    enqueue(landlordId, "BILL_LINE_ITEM", id, "CREATE", JSONObject().apply {
+                        put("billId", entity.billId)
+                        put("itemType", entity.itemType)
+                        put("description", entity.description)
+                        put("quantity", entity.quantity)
+                        put("unitRatePaise", entity.unitRatePaise)
+                        put("amountPaise", entity.amountPaise)
+                        if (entity.referenceId != null) put("referenceId", entity.referenceId)
+                    })
                 }
             }
             if (newLineItems.isNotEmpty()) {
                 db.billingPaymentDao().upsertLineItems(newLineItems)
             }
 
-            val paymentsArr = root.optJSONArray("payments") ?: JSONArray()
-            for (i in 0 until paymentsArr.length()) {
-                val p = paymentsArr.getJSONObject(i)
+            val sortedPayments = (0 until paymentsArr.length())
+                .map { paymentsArr.getJSONObject(it) }
+                .sortedWith(
+                    compareBy<JSONObject> { it.optString("paymentDate", "") }
+                        .thenBy { it.optLong("createdAt", 0L) }
+                        .thenBy { it.optString("paymentId", "") }
+                )
+            for (p in sortedPayments) {
                 val id = p.getString("paymentId")
                 val idempotencyKey = p.optString("idempotencyKey").ifBlank { "restored_$id" }
                 val existsById = db.billingPaymentDao().getPayment(landlordId, id) != null
@@ -3399,7 +3725,7 @@ class RentBillBookRepository(
                         notes = p.optString("notes").ifBlank { null },
                         proofDocumentId = p.optString("proofDocumentId").ifBlank { null },
                         syncStatus = "PENDING_SYNC",
-                        paymentStatus = p.optString("paymentStatus", "ACCEPTED"),
+                        paymentStatus = p.optString("paymentStatus", "ACCEPTED").ifBlank { "ACCEPTED" },
                         receiptId = p.optString("receiptId").ifBlank { null },
                         idempotencyKey = idempotencyKey,
                         createdAt = p.optLong("createdAt", System.currentTimeMillis())
@@ -3411,9 +3737,13 @@ class RentBillBookRepository(
                         put("amountPaise", entity.amountPaise); put("paymentMethod", entity.paymentMethod)
                         put("paymentDate", entity.paymentDate); put("recordedAt", entity.recordedAt)
                         if (entity.transactionReference != null) put("transactionReference", entity.transactionReference)
+                        if (entity.notes != null) put("notes", entity.notes)
+                        if (entity.proofDocumentId != null) put("proofDocumentId", entity.proofDocumentId)
+                        put("syncStatus", "PENDING_SYNC")
                         put("paymentStatus", entity.paymentStatus)
                         if (entity.receiptId != null) put("receiptId", entity.receiptId)
                         put("idempotencyKey", entity.idempotencyKey)
+                        put("isRestored", true)
                     })
                     restoredPayments++
                     restoredCount++
@@ -3427,15 +3757,19 @@ class RentBillBookRepository(
                 val a = allocsArr.getJSONObject(i)
                 val id = a.getString("allocationId")
                 if (existingAllocIds.add(id)) {
-                    newAllocs.add(
-                        PaymentAllocationEntity(
-                            allocationId = id, landlordId = landlordId,
-                            paymentId = a.getString("paymentId"),
-                            originalBillId = a.getString("originalBillId"),
-                            allocatedAmountPaise = a.getLong("allocatedAmountPaise"),
-                            createdAt = a.optLong("createdAt", System.currentTimeMillis())
-                        )
+                    val entity = PaymentAllocationEntity(
+                        allocationId = id, landlordId = landlordId,
+                        paymentId = a.getString("paymentId"),
+                        originalBillId = a.getString("originalBillId"),
+                        allocatedAmountPaise = a.getLong("allocatedAmountPaise"),
+                        createdAt = a.optLong("createdAt", System.currentTimeMillis())
                     )
+                    newAllocs.add(entity)
+                    enqueue(landlordId, "PAYMENT_ALLOCATION", id, "CREATE", JSONObject().apply {
+                        put("paymentId", entity.paymentId)
+                        put("originalBillId", entity.originalBillId)
+                        put("allocatedAmountPaise", entity.allocatedAmountPaise)
+                    })
                 }
             }
             if (newAllocs.isNotEmpty()) {
@@ -3524,12 +3858,6 @@ class RentBillBookRepository(
                 }
             }
 
-            addNotification(
-                landlordId,
-                "Backup Restored",
-                "Validated backup restored ($restoredCount new records merged safely without overwriting existing data).",
-                "BACKUP_SYNC"
-            )
             reconcileAndProcessReminders(landlordId, emitDueNotifications = false)
             Result.success(
                 "Restored $restoredCount new records safely ($restoredProps properties, $restoredUnits units, $restoredTenants tenants, $restoredBills bills, $restoredPayments payments)."
@@ -3564,6 +3892,31 @@ class RentBillBookRepository(
                 NotificationHelper.cancelReminderNotification(context, rem.tenancyId, rem.cycleKey)
             }
             MonthlyReminderScheduler.cancelAllForLandlord(context, landlordId)
+
+            // Clean local attachment & photo files for this landlord before wiping Room tables
+            val appFilesPath = context.filesDir.canonicalFile.path
+            db.documentNotificationSyncDao().getDocuments(landlordId).forEach { doc ->
+                runCatching {
+                    AttachmentStorageManager.findReadableLocalFileForDocument(context, doc)?.let { f ->
+                        if (f.exists() && f.canonicalFile.path.startsWith(appFilesPath)) f.delete()
+                    }
+                    AttachmentStorageManager.removeDocumentIndex(context, doc.documentId, doc.storagePath)
+                }
+            }
+            db.propertyUnitDao().getProperties(landlordId).forEach { prop ->
+                runCatching {
+                    AttachmentStorageManager.findReadableLocalFileForPath(context, prop.photoPath, "property", prop.propertyId)?.let { f ->
+                        if (f.exists() && f.canonicalFile.path.startsWith(appFilesPath)) f.delete()
+                    }
+                }
+            }
+            db.tenantTenancyDao().getTenants(landlordId).forEach { tenant ->
+                runCatching {
+                    AttachmentStorageManager.findReadableLocalFileForPath(context, tenant.profilePhotoPath, "tenant", tenant.tenantId)?.let { f ->
+                        if (f.exists() && f.canonicalFile.path.startsWith(appFilesPath)) f.delete()
+                    }
+                }
+            }
 
             // Wipe local Room business tables for ONLY this landlord (keep landlords & user_devices)
             db.billingPaymentDao().clearBillLineItems(landlordId)

@@ -1,6 +1,5 @@
 package com.thecorporatedeveloper.rentbillbook.feature.settings
 
-import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -55,7 +54,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -699,16 +697,11 @@ private fun SettingsNavCard(
 /**
  * Screen 43: Dedicated About RentBillBook screen matching the reference design.
  * Displays the actual BuildConfig.VERSION_NAME rather than a hardcoded string.
- * Includes a hidden developer-only 7-tap gesture on the version badge to open Ad Diagnostics.
  */
 @Composable
 fun AboutRentBillBookScreen(
-    onBack: () -> Unit,
-    onOpenAdDiagnostics: (() -> Unit)? = null
+    onBack: () -> Unit
 ) {
-    var versionTapCount by remember { mutableIntStateOf(0) }
-    val context = LocalContext.current
-
     SettingsBackdropBox {
         Column(
             modifier = Modifier
@@ -778,19 +771,6 @@ fun AboutRentBillBookScreen(
                     border = BorderStroke(1.dp, SettingsBlueBorder),
                     modifier = Modifier
                         .semantics(mergeDescendants = true) {}
-                        .clickable(enabled = onOpenAdDiagnostics != null) {
-                            versionTapCount += 1
-                            if (versionTapCount >= 7) {
-                                versionTapCount = 0
-                                onOpenAdDiagnostics?.invoke()
-                            } else if (versionTapCount >= 4) {
-                                Toast.makeText(
-                                    context,
-                                    "${7 - versionTapCount} more taps for Ad Diagnostics",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        }
                         .testTag("about_version_badge")
                 ) {
                     Text(
@@ -800,18 +780,6 @@ fun AboutRentBillBookScreen(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
                     )
-                }
-
-                if (BuildConfig.DEBUG && onOpenAdDiagnostics != null) {
-                    Spacer(Modifier.height(16.dp))
-                    OutlinedButton(
-                        onClick = onOpenAdDiagnostics,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("about_debug_ad_diagnostics_btn")
-                    ) {
-                        Text("Ad Diagnostics (Debug)")
-                    }
                 }
             }
         }

@@ -33,8 +33,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.thecorporatedeveloper.rentbillbook.ads.AdDiagnosticsScreen
 import com.thecorporatedeveloper.rentbillbook.core.common.NotificationHelper
+import com.thecorporatedeveloper.rentbillbook.core.common.NotificationTypes
 import com.thecorporatedeveloper.rentbillbook.core.common.ReminderNavTarget
 import com.thecorporatedeveloper.rentbillbook.core.common.SharedPaymentIntake
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbBottomNavigationBar
@@ -60,8 +60,8 @@ import com.thecorporatedeveloper.rentbillbook.feature.payments.RecordPaymentScre
 import com.thecorporatedeveloper.rentbillbook.feature.properties.AddEditPropertyScreen
 import com.thecorporatedeveloper.rentbillbook.feature.properties.PropertyDetailsScreen
 import com.thecorporatedeveloper.rentbillbook.feature.properties.PropertyListScreen
+import com.thecorporatedeveloper.rentbillbook.feature.notifications.NotificationsScreen
 import com.thecorporatedeveloper.rentbillbook.feature.reports.MonthlyCollectionReportScreen
-import com.thecorporatedeveloper.rentbillbook.feature.reports.NotificationsScreen
 import com.thecorporatedeveloper.rentbillbook.feature.reports.ReportsOverviewScreen
 import com.thecorporatedeveloper.rentbillbook.feature.reports.TenantUnitReportScreen
 import com.thecorporatedeveloper.rentbillbook.feature.reports.YearlyCollectionReportScreen
@@ -111,6 +111,9 @@ fun RentBillBookNavHost(
 
     LaunchedEffect(pendingReminderNav) {
         val target = pendingReminderNav ?: return@LaunchedEffect
+        target.notificationId?.takeIf { it.isNotBlank() }?.let { notifId ->
+            viewModel.markNotificationRead(notifId)
+        }
         when (target.action) {
             NotificationHelper.ACTION_RECORD_READING -> {
                 navController.navigate(
@@ -118,7 +121,7 @@ fun RentBillBookNavHost(
                         propertyId = target.propertyId,
                         unitId = target.unitId
                     )
-                )
+                ) { launchSingleTop = true }
             }
             NotificationHelper.ACTION_GENERATE_BILL -> {
                 navController.navigate(
@@ -127,7 +130,23 @@ fun RentBillBookNavHost(
                         tenancyId = target.tenancyId,
                         yearMonth = target.yearMonth
                     )
-                )
+                ) { launchSingleTop = true }
+            }
+            NotificationHelper.ACTION_PAYMENT_DETAILS -> {
+                val paymentId = target.paymentId
+                if (!paymentId.isNullOrBlank()) {
+                    navController.navigate(Routes.paymentDetails(paymentId)) {
+                        launchSingleTop = true
+                    }
+                }
+            }
+            NotificationHelper.ACTION_BILL_DETAILS -> {
+                val billId = target.billId
+                if (!billId.isNullOrBlank()) {
+                    navController.navigate(Routes.billDetails(billId)) {
+                        launchSingleTop = true
+                    }
+                }
             }
         }
         onConsumeReminderNav()
@@ -960,47 +979,79 @@ fun RentBillBookNavHost(
                     )
                 }
 
-                // Screen 36: Notifications Center
+                // Screen 36: Notifications Center (Full-screen, NO bottom navigation bar)
                 composable(Routes.NOTIFICATIONS) {
                     NotificationsScreen(
                         state = state,
                         viewModel = viewModel,
                         onBack = { navController.popBackStack() },
                         onOpenRelatedEntity = { n ->
-                            val id = n.relatedEntityId
                             when (n.notificationType) {
-                                "PAYMENT_RECEIVED" -> if (!id.isNullOrBlank()) navController.navigate(Routes.paymentDetails(id))
-                                "BILL_GENERATED" -> if (!id.isNullOrBlank()) navController.navigate(Routes.billDetails(id))
-                                "METER_READING" -> if (!id.isNullOrBlank()) navController.navigate(Routes.readingDetails(id))
-                                "NEW_TENANT" -> if (!id.isNullOrBlank()) navController.navigate(Routes.tenantDetails(id))
-                                "DEPOSIT_RECEIVED" -> navController.navigate(Routes.depositDetails(tenancyId = id))
-                                "READING_REMINDER" -> {
-                                    scope.launch {
-                                        val rem = id?.let { viewModel.getReminderById(it) }
-                                        if (rem != null) {
-                                            navController.navigate(Routes.recordReading(rem.propertyId, rem.unitId))
-                                        } else {
-                                            navController.navigate(Routes.recordReading())
+                                NotificationTypes.PAYMENT_RECEIVED -> {
+                                    val payId = n.paymentId ?: n.relatedEntityId
+                                    if (!payId.isNullOrBlank()) {
+                                        safeNavigate(Routes.paymentDetails(payId)) {
+                                            launchSingleTop = true
                                         }
                                     }
                                 }
-                                "BILL_REMINDER" -> {
-                                    scope.launch {
-                                        val rem = id?.let { viewModel.getReminderById(it) }
-                                        if (rem != null) {
-                                            navController.navigate(
-                                                Routes.generateIndividualBill(
-                                                    propertyId = rem.propertyId,
-                                                    tenancyId = rem.tenancyId,
-                                                    yearMonth = rem.billingPeriodStart.take(7)
-                                                )
+                                NotificationTypes.READING_REMINDER -> {
+                                    if (!n.propertyId.isNullOrBlank() || !n.unitId.isNullOrBlank()) {
+                                        safeNavigate(
+                                            Routes.recordReading(
+                                                propertyId = n.propertyId,
+                                                unitId = n.unitId
                                             )
-                                        } else {
-                                            navController.navigate(Routes.generateIndividualBill())
+                                        ) { launchSingleTop = true }
+                                    } else {
+                                        scope.launch {
+                                            val rem = n.relatedEntityId?.let { viewModel.getReminderById(it) }
+                                            if (rem != null) {
+                                                safeNavigate(Routes.recordReading(rem.propertyId, rem.unitId)) {
+                                                    launchSingleTop = true
+                                                }
+                                            } else {
+                                                safeNavigate(Routes.recordReading()) { launchSingleTop = true }
+                                            }
                                         }
                                     }
                                 }
-                                else -> navController.navigate(Routes.BACKUP_RESTORE)
+                                NotificationTypes.BILL_REMINDER -> {
+                                    if (!n.propertyId.isNullOrBlank() || !n.tenancyId.isNullOrBlank()) {
+                                        safeNavigate(
+                                            Routes.generateIndividualBill(
+                                                propertyId = n.propertyId,
+                                                tenancyId = n.tenancyId,
+                                                yearMonth = n.billingPeriod
+                                            )
+                                        ) { launchSingleTop = true }
+                                    } else {
+                                        scope.launch {
+                                            val rem = n.relatedEntityId?.let { viewModel.getReminderById(it) }
+                                            if (rem != null) {
+                                                safeNavigate(
+                                                    Routes.generateIndividualBill(
+                                                        propertyId = rem.propertyId,
+                                                        tenancyId = rem.tenancyId,
+                                                        yearMonth = rem.billingPeriodStart.take(7)
+                                                    )
+                                                ) { launchSingleTop = true }
+                                            } else {
+                                                safeNavigate(Routes.generateIndividualBill()) {
+                                                    launchSingleTop = true
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                NotificationTypes.PENDING_PAYMENT_REMINDER -> {
+                                    val billId = n.billId ?: n.relatedEntityId
+                                    if (!billId.isNullOrBlank()) {
+                                        safeNavigate(Routes.billDetails(billId)) {
+                                            launchSingleTop = true
+                                        }
+                                    }
+                                }
                             }
                         }
                     )
@@ -1097,16 +1148,6 @@ fun RentBillBookNavHost(
                 // Screen 43: About RentBillBook
                 composable(Routes.ABOUT) {
                     AboutRentBillBookScreen(
-                        onBack = { navController.popBackStack() },
-                        onOpenAdDiagnostics = {
-                            safeNavigate(Routes.AD_DIAGNOSTICS) { launchSingleTop = true }
-                        }
-                    )
-                }
-
-                // Developer-only Ad Diagnostics Screen (hidden from normal user flows)
-                composable(Routes.AD_DIAGNOSTICS) {
-                    AdDiagnosticsScreen(
                         onBack = { navController.popBackStack() }
                     )
                 }

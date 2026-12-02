@@ -23,10 +23,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import com.thecorporatedeveloper.rentbillbook.ads.AdsterraOffersSection
-import com.thecorporatedeveloper.rentbillbook.ads.AdsterraPlacementIds
-import com.thecorporatedeveloper.rentbillbook.ads.InMobiAdConfig
-import com.thecorporatedeveloper.rentbillbook.ads.InMobiNativeAd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -675,21 +671,6 @@ fun DashboardScreen(
                     )
                 }
             }
-
-            item(key = "ad_native_home") {
-                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    InMobiNativeAd(
-                        placementId = InMobiAdConfig.NATIVE_PLACEMENT_ID,
-                        screenTag = "home"
-                    )
-                }
-            }
-
-            item(key = "ad_offers_home") {
-                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    AdsterraOffersSection(placementId = AdsterraPlacementIds.HOME_OFFERS)
-                }
-            }
         }
             }
         }
@@ -700,7 +681,7 @@ fun DashboardScreen(
             onDismissRequest = { showSelectPropertyForUnitDialog = false },
             title = {
                 Text(
-                    text = "Select Property",
+                    text = stringResource(R.string.dialog_select_property_title),
                     fontWeight = FontWeight.Bold,
                     color = NavyPrimary
                 )
@@ -708,7 +689,7 @@ fun DashboardScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Choose which property to add the new room or unit to:",
+                        text = stringResource(R.string.dialog_choose_property_for_unit),
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -753,6 +734,7 @@ fun DashboardScreen(
     if (showAllActionsDialog) {
         AlertDialog(
             onDismissRequest = { showAllActionsDialog = false },
+            modifier = Modifier.testTag("quick_actions_dialog"),
             title = {
                 Text(
                     text = stringResource(R.string.quick_actions),
@@ -766,55 +748,66 @@ fun DashboardScreen(
                         icon = Icons.Filled.AddHomeWork,
                         tint = StatusOrange,
                         title = stringResource(R.string.action_add_property),
+                        testTag = "quick_action_add_property",
                         onClick = { showAllActionsDialog = false; onAddProperty() }
                     )
                     ShortcutActionRow(
                         icon = Icons.Filled.PersonAdd,
                         tint = StatusGreen,
                         title = stringResource(R.string.add_tenant),
+                        testTag = "quick_action_add_tenant",
                         onClick = { showAllActionsDialog = false; onAddTenant() }
                     )
                     ShortcutActionRow(
                         icon = Icons.Filled.Apartment,
                         tint = BrandBlue,
                         title = stringResource(R.string.create_tenancy_title),
+                        testTag = "quick_action_create_tenancy",
                         onClick = { showAllActionsDialog = false; onAddTenancy() }
                     )
                     ShortcutActionRow(
                         icon = Icons.Filled.Description,
                         tint = StatusPurple,
                         title = stringResource(R.string.title_generate_bill),
+                        testTag = "quick_action_generate_bill",
                         onClick = { showAllActionsDialog = false; onGenerateBill() }
                     )
                     ShortcutActionRow(
                         icon = Icons.Filled.BarChart,
                         tint = BrandBlue,
-                        title = "Generate All Bills (Bulk)",
+                        title = stringResource(R.string.action_generate_all_bills_bulk),
+                        testTag = "quick_action_generate_bulk_bills",
                         onClick = { showAllActionsDialog = false; onGenerateBulkBills() }
                     )
                     ShortcutActionRow(
                         icon = Icons.Filled.ElectricBolt,
                         tint = StatusOrange,
                         title = stringResource(R.string.title_electricity_readings),
+                        testTag = "quick_action_electricity_readings",
                         onClick = { showAllActionsDialog = false; onOpenElectricityReadings() }
                     )
                     ShortcutActionRow(
                         icon = Icons.Filled.Payments,
                         tint = StatusRed,
                         title = stringResource(R.string.record_payment_title),
+                        testTag = "quick_action_record_payment",
                         onClick = { showAllActionsDialog = false; onRecordPayment() }
                     )
                     ShortcutActionRow(
                         icon = Icons.Filled.AccountBalanceWallet,
                         tint = StatusGreen,
                         title = stringResource(R.string.payment_history_title),
+                        testTag = "quick_action_payment_history",
                         onClick = { showAllActionsDialog = false; onOpenPayments() }
                     )
                 }
             },
             confirmButton = {},
             dismissButton = {
-                TextButton(onClick = { showAllActionsDialog = false }) {
+                TextButton(
+                    onClick = { showAllActionsDialog = false },
+                    modifier = Modifier.testTag("quick_actions_cancel_btn")
+                ) {
                     Text(stringResource(R.string.action_cancel))
                 }
             }
@@ -1547,6 +1540,7 @@ private fun ShortcutActionRow(
     icon: ImageVector,
     tint: Color,
     title: String,
+    testTag: String? = null,
     onClick: () -> Unit
 ) {
     Surface(
@@ -1554,7 +1548,9 @@ private fun ShortcutActionRow(
         shape = RoundedCornerShape(12.dp),
         color = ScreenBackground,
         border = BorderStroke(1.dp, BorderSubtle),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
     ) {
         Row(
             modifier = Modifier
@@ -1569,6 +1565,8 @@ private fun ShortcutActionRow(
                 style = MaterialTheme.typography.titleSmall,
                 color = NavyPrimary,
                 fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = TextMuted)

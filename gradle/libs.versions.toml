@@ -42,13 +42,9 @@ credentials = "1.5.0"
 googleid = "1.1.1"
 workRuntime = "2.10.0"
 mlkitTextRecognition = "16.0.1"
-inmobiAdsKotlin = "11.5.1"
-browser = "1.8.0"
 
 
 [libraries]
-androidx-browser = { group = "androidx.browser", name = "browser", version.ref = "browser" }
-inmobi-ads-kotlin = { group = "com.inmobi.monetization", name = "inmobi-ads-kotlin", version.ref = "inmobiAdsKotlin" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junitVersion" }
@@ -97,7 +93,6 @@ firebase-appcheck-recaptcha = { group = "com.google.firebase", name = "firebase-
 firebase-appcheck-debug = { group = "com.google.firebase", name = "firebase-appcheck-debug" }
 firebase-firestore = { group = "com.google.firebase", name = "firebase-firestore" }
 firebase-auth = { group = "com.google.firebase", name = "firebase-auth" }
-firebase-storage = { group = "com.google.firebase", name = "firebase-storage" }
 firebase-messaging = { group = "com.google.firebase", name = "firebase-messaging" }
 androidx-credentials = { group = "androidx.credentials", name = "credentials", version.ref = "credentials" }
 androidx-credentials-play-services = { group = "androidx.credentials", name = "credentials-play-services-auth", version.ref = "credentials" }

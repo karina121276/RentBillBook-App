@@ -91,11 +91,11 @@ class LogoAndAuditVerificationTest {
         val app = context.applicationContext as android.app.Application
         Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
 
-        NotificationHelper.showLocalNotification(
+        NotificationHelper.showPaymentReceivedNotification(
             context = context,
-            title = "Payment Recorded",
+            title = "Payment Received",
             message = "Rent received for Room 101",
-            id = 4242
+            paymentId = "pay_4242"
         )
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -103,6 +103,7 @@ class LogoAndAuditVerificationTest {
         assertNotNull("Local notification should be posted", posted)
         assertEquals(R.drawable.ic_notification_rentbillbook, posted!!.smallIcon.resId)
         assertNotNull("Notification should include official brand large icon", posted.getLargeIcon())
+        assertNotNull("Notification should provide privacy-safe publicVersion for lock screen", posted.publicVersion)
     }
 
     @Test

@@ -10,6 +10,7 @@ import com.thecorporatedeveloper.rentbillbook.core.database.DocumentEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.LandlordEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.MeterEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.MeterReadingEntity
+import com.thecorporatedeveloper.rentbillbook.core.common.NotificationTypes
 import com.thecorporatedeveloper.rentbillbook.core.database.NotificationEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.PaymentAllocationEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.PaymentEntity
@@ -25,52 +26,18 @@ import com.thecorporatedeveloper.rentbillbook.core.database.UnitEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.UserDeviceEntity
 import com.thecorporatedeveloper.rentbillbook.core.security.PinSecurityManager
 import com.google.firebase.Firebase
-import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
-import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.tasks.await
 import org.json.JSONObject
+import java.util.UUID
 
 class PaymentConflictException(message: String) : Exception(message)
 class DeviceRevokedException(message: String) : Exception(message)
-
-data class AttachmentUploadProgress(
-    val currentIndex: Int,
-    val totalCount: Int,
-    val currentFileName: String,
-    val bytesTransferred: Long = 0L,
-    val totalBytes: Long = 0L
-) {
-    val fraction: Float
-        get() {
-            if (totalCount <= 0) return 0f
-            val fileFraction = if (totalBytes > 0L) {
-                (bytesTransferred.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
-            } else 0f
-            return ((currentIndex.toFloat() + fileFraction) / totalCount.toFloat()).coerceIn(0f, 1f)
-        }
-}
-
-data class AttachmentFailureDetail(
-    val documentId: String,
-    val fileName: String,
-    val errorMessage: String
-)
-
-data class AttachmentSyncBatchResult(
-    val uploadedCount: Int,
-    val failedCount: Int,
-    val failures: List<AttachmentFailureDetail> = emptyList()
-) {
-    val firstErrorSummary: String?
-        get() = failures.firstOrNull()?.errorMessage
-}
 
 /**
  * Real Cloud Firestore push & pull synchronization engine targeting the provisioned custom database ID.
@@ -80,18 +47,19 @@ class FirestoreSyncService(
     private val dbProvider: () -> FirebaseFirestore,
     private val localDb: RentBillBookDatabase,
     private val authProvider: () -> FirebaseAuth = { Firebase.auth },
-    private val storageService: FirebaseStorageService? = null,
     private val securityManager: PinSecurityManager? = null,
-    private val authenticatedUidOverride: (() -> String?)? = null
+    private val authenticatedUidOverride: (() -> String?)? = null,
+    private val gatewayOverride: FirestoreSyncGateway? = null
 ) {
-    private val db: FirebaseFirestore by lazy { dbProvider() }
+    private val gateway: FirestoreSyncGateway by lazy {
+        gatewayOverride ?: RealFirestoreSyncGateway(dbProvider)
+    }
     private val auth: FirebaseAuth by lazy { authProvider() }
     private val syncMutex = Mutex()
 
     constructor(
         context: Context,
         localDb: RentBillBookDatabase,
-        storageService: FirebaseStorageService? = null,
         securityManager: PinSecurityManager? = PinSecurityManager(context.applicationContext)
     ) : this(
         dbProvider = {
@@ -102,7 +70,6 @@ class FirestoreSyncService(
             FirebaseFirestore.getInstance(dbId)
         },
         localDb = localDb,
-        storageService = storageService,
         securityManager = securityManager
     )
 
@@ -113,9 +80,6 @@ class FirestoreSyncService(
         return uid
     }
 
-    private fun landlordDoc(landlordId: String) =
-        db.collection("landlords").document(landlordId)
-
     /**
      * Checks if this device was remotely revoked by the landlord on another device.
      */
@@ -123,8 +87,8 @@ class FirestoreSyncService(
         val path = "landlords/$landlordId/devices/$deviceId"
         return try {
             requireLandlordUid(landlordId)
-            val snap = landlordDoc(landlordId).collection("devices").document(deviceId).get().await()
-            if (!snap.exists()) false else snap.getString("status") == "REVOKED"
+            val snap = gateway.getDoc(landlordId, "devices", deviceId)
+            if (!snap.exists) false else snap.getString("status") == "REVOKED"
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -134,7 +98,9 @@ class FirestoreSyncService(
     }
 
     /**
-     * Processes all pending items in the local Room SyncQueue, then pulls remote updates from Firestore.
+     * Processes all pending, failed, and reconcilable conflict items in strict dependency order,
+     * verifies parent dependencies and authoritative server balances in integer paise,
+     * and pulls remote updates from Firestore.
      */
     suspend fun syncAll(landlordId: String, deviceId: String): Result<Int> = syncMutex.withLock {
         return@withLock try {
@@ -155,54 +121,89 @@ class FirestoreSyncService(
             }
 
             val syncDao = localDb.documentNotificationSyncDao()
-            val pending = syncDao.getPendingSyncItems(landlordId)
+            // Self-heal any locally unsynced payments or allocations that lack an active queue item
+            ensureStrandedFinancialRecordsQueued(landlordId)
+
+            val rawPending = syncDao.getReconcilableSyncItems(landlordId)
+            val orderedQueue = SyncReconciliationEngine.sortQueueForSync(rawPending)
             var processedCount = 0
 
-            for (item in pending) {
-                val pushRes = pushQueueItem(item)
+            // Track queue rows already resolved atomically within this sync pass (e.g., allocations
+            // committed inside their parent payment's Firestore transaction)
+            val resolvedAllocationIdsThisPass = HashSet<String>()
+
+            for (item in orderedQueue) {
+                if (item.entityType == "PAYMENT_ALLOCATION" &&
+                    item.operationType == "CREATE" &&
+                    item.entityId in resolvedAllocationIdsThisPass
+                ) {
+                    syncDao.updateSyncItemStatus(item.operationId, "SYNCED", item.retryCount, null)
+                    processedCount++
+                    continue
+                }
+
+                val pushRes = pushQueueItem(item, resolvedAllocationIdsThisPass)
                 if (pushRes.isSuccess) {
                     syncDao.updateSyncItemStatus(item.operationId, "SYNCED", item.retryCount, null)
                     processedCount++
                 } else {
                     val err = pushRes.exceptionOrNull()
-                    if (err is PaymentConflictException) {
-                        syncDao.updateSyncItemStatus(
-                            item.operationId,
-                            "NEEDS_ATTENTION",
-                            item.retryCount + 1,
-                            err.message
-                        )
-                    } else {
-                        syncDao.updateSyncItemStatus(
-                            item.operationId,
-                            "SYNC_FAILED",
-                            item.retryCount + 1,
-                            err?.localizedMessage ?: "Sync error"
-                        )
+                    when (err) {
+                        is MissingParentDependencyException -> {
+                            // Keep PENDING_SYNC (deferred until parent syncs); never mark synced or permanent conflict
+                            syncDao.updateSyncItemStatus(
+                                item.operationId,
+                                "PENDING_SYNC",
+                                item.retryCount + 1,
+                                err.message
+                            )
+                        }
+                        is PaymentConflictException -> {
+                            syncDao.updateSyncItemStatus(
+                                item.operationId,
+                                "NEEDS_ATTENTION",
+                                item.retryCount + 1,
+                                err.message
+                            )
+                            if (item.entityType == "PAYMENT") {
+                                localDb.billingPaymentDao().getPayment(landlordId, item.entityId)?.let { localPay ->
+                                    if (localPay.syncStatus != "SYNCED") {
+                                        localDb.billingPaymentDao().upsertPayment(
+                                            localPay.copy(syncStatus = "NEEDS_ATTENTION")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        else -> {
+                            syncDao.updateSyncItemStatus(
+                                item.operationId,
+                                "SYNC_FAILED",
+                                item.retryCount + 1,
+                                err?.localizedMessage ?: "Sync error"
+                            )
+                        }
                     }
                 }
             }
-
-            // Automatically retry any LOCAL_ONLY, PENDING_UPLOAD, FAILED, or stale UPLOADING documents
-            // and never report UPLOADED until Firebase Storage confirms completion.
-            val batchRes = uploadPendingOrFailedDocumentsInternal(landlordId, pushFirestoreRecord = true)
-            processedCount += batchRes.uploadedCount
 
             pullRemoteChanges(landlordId)
 
             // Update device lastSuccessfulSyncAt on server and locally
             val now = System.currentTimeMillis()
-            val deviceRef = landlordDoc(landlordId).collection("devices").document(deviceId)
             try {
-                val snap = deviceRef.get().await()
-                if (snap.exists()) {
-                    deviceRef.update(
+                val snap = gateway.getDoc(landlordId, "devices", deviceId)
+                if (snap.exists) {
+                    gateway.updateDoc(
+                        landlordId,
+                        "devices",
+                        deviceId,
                         mapOf(
                             "lastActiveAt" to FieldValue.serverTimestamp(),
                             "lastSuccessfulSyncAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
-                    ).await()
+                    )
                 }
                 val localDevice = localDb.landlordDao().getDevices(landlordId).firstOrNull { it.deviceId == deviceId }
                 if (localDevice != null) {
@@ -213,7 +214,7 @@ class FirestoreSyncService(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                handleFirestoreError(e, OperationType.UPDATE, deviceRef.path)
+                handleFirestoreError(e, OperationType.UPDATE, "landlords/$landlordId/devices/$deviceId")
             }
 
             syncDao.pruneSyncedQueue(now - 7L * 24L * 3600L * 1000L)
@@ -226,76 +227,278 @@ class FirestoreSyncService(
         }
     }
 
-    private suspend fun pushQueueItem(item: SyncQueueEntity): Result<Unit> {
+    /**
+     * Repairs and reconciles any locally stored payments, payment allocations, bills, or line items
+     * that exist in Room but are missing on Firestore or stuck in NEEDS_ATTENTION / PENDING_SYNC.
+     * Never deletes or modifies payment amounts or original IDs.
+     */
+    suspend fun repairAndReconcileFinancialSync(landlordId: String, deviceId: String): Result<Int> {
+        return try {
+            requireLandlordUid(landlordId)
+            val syncDao = localDb.documentNotificationSyncDao()
+            val activeQueue = syncDao.getReconcilableSyncItems(landlordId)
+            val activeKeys = activeQueue.mapTo(HashSet()) { "${it.entityType}:${it.entityId}" }
+
+            val remotePayments = gateway.listCollection(landlordId, "payments").mapTo(HashSet()) { it.id }
+            val remoteAllocs = gateway.listCollection(landlordId, "paymentAllocations").mapTo(HashSet()) { it.id }
+            val remoteBills = gateway.listCollection(landlordId, "bills").mapTo(HashSet()) { it.id }
+
+            var seq = System.currentTimeMillis()
+            val localBills = localDb.billingPaymentDao().getBills(landlordId)
+            for (b in localBills) {
+                if (b.billId !in remoteBills && "BILL:${b.billId}" !in activeKeys) {
+                    syncDao.enqueueSync(
+                        SyncQueueEntity(
+                            operationId = "sync_${UUID.randomUUID().toString().replace("-", "").take(16)}",
+                            landlordId = landlordId,
+                            entityType = "BILL",
+                            entityId = b.billId,
+                            operationType = "CREATE",
+                            payload = JSONObject().apply {
+                                put("billNumber", b.billNumber)
+                                put("propertyId", b.propertyId)
+                                put("unitId", b.unitId)
+                                put("tenantId", b.tenantId)
+                                put("tenancyId", b.tenancyId)
+                                put("billingPeriodStart", b.billingPeriodStart)
+                                put("billingPeriodEnd", b.billingPeriodEnd)
+                                put("billDate", b.billDate)
+                                put("rentAmountPaise", b.rentAmountPaise)
+                                put("electricityAmountPaise", b.electricityAmountPaise)
+                                put("previousOutstandingPaise", b.previousOutstandingPaise)
+                                put("totalCurrentChargesPaise", b.totalCurrentChargesPaise)
+                                put("totalPayablePaise", b.totalPayablePaise)
+                                put("totalPaidPaise", 0L)
+                                put("remainingAmountPaise", b.totalPayablePaise)
+                                put("status", "NOT_PAID")
+                                if (b.calculationSnapshot != null) put("calculationSnapshot", b.calculationSnapshot)
+                                put("correctionVersion", b.correctionVersion)
+                            }.toString(),
+                            createdAt = seq++,
+                            retryCount = 0,
+                            syncStatus = "PENDING_SYNC"
+                        )
+                    )
+                    activeKeys.add("BILL:${b.billId}")
+                }
+            }
+
+            val localPayments = localDb.billingPaymentDao().getPayments(landlordId)
+            for (p in localPayments) {
+                if (p.paymentId !in remotePayments && "PAYMENT:${p.paymentId}" !in activeKeys) {
+                    if (p.syncStatus == "SYNCED") {
+                        localDb.billingPaymentDao().upsertPayment(p.copy(syncStatus = "PENDING_SYNC"))
+                    }
+                    syncDao.enqueueSync(
+                        SyncQueueEntity(
+                            operationId = "sync_${UUID.randomUUID().toString().replace("-", "").take(16)}",
+                            landlordId = landlordId,
+                            entityType = "PAYMENT",
+                            entityId = p.paymentId,
+                            operationType = "CREATE",
+                            payload = JSONObject().apply {
+                                put("paymentNumber", p.paymentNumber)
+                                put("tenantId", p.tenantId)
+                                put("unitId", p.unitId)
+                                put("billId", p.billId)
+                                put("amountPaise", p.amountPaise)
+                                put("paymentMethod", p.paymentMethod)
+                                put("paymentDate", p.paymentDate)
+                                put("recordedAt", p.recordedAt)
+                                if (p.transactionReference != null) put("transactionReference", p.transactionReference)
+                                if (p.notes != null) put("notes", p.notes)
+                                if (p.proofDocumentId != null) put("proofDocumentId", p.proofDocumentId)
+                                put("syncStatus", "PENDING_SYNC")
+                                put("paymentStatus", p.paymentStatus)
+                                if (p.receiptId != null) put("receiptId", p.receiptId)
+                                put("idempotencyKey", p.idempotencyKey)
+                                put("isRestored", true)
+                            }.toString(),
+                            createdAt = seq++,
+                            retryCount = 0,
+                            syncStatus = "PENDING_SYNC"
+                        )
+                    )
+                    activeKeys.add("PAYMENT:${p.paymentId}")
+                }
+            }
+
+            val localAllocs = localDb.billingPaymentDao().getAllocations(landlordId)
+            for (a in localAllocs) {
+                if (a.allocationId !in remoteAllocs && "PAYMENT_ALLOCATION:${a.allocationId}" !in activeKeys) {
+                    syncDao.enqueueSync(
+                        SyncQueueEntity(
+                            operationId = "sync_${UUID.randomUUID().toString().replace("-", "").take(16)}",
+                            landlordId = landlordId,
+                            entityType = "PAYMENT_ALLOCATION",
+                            entityId = a.allocationId,
+                            operationType = "CREATE",
+                            payload = JSONObject().apply {
+                                put("paymentId", a.paymentId)
+                                put("originalBillId", a.originalBillId)
+                                put("allocatedAmountPaise", a.allocatedAmountPaise)
+                            }.toString(),
+                            createdAt = seq++,
+                            retryCount = 0,
+                            syncStatus = "PENDING_SYNC"
+                        )
+                    )
+                    activeKeys.add("PAYMENT_ALLOCATION:${a.allocationId}")
+                }
+            }
+
+            syncAll(landlordId, deviceId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "landlords/$landlordId")
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun ensureStrandedFinancialRecordsQueued(landlordId: String) {
+        val syncDao = localDb.documentNotificationSyncDao()
+        val activeQueue = syncDao.getReconcilableSyncItems(landlordId)
+        val activePaymentIds = activeQueue
+            .filter { it.entityType == "PAYMENT" }
+            .mapTo(HashSet()) { it.entityId }
+        val activeAllocIds = activeQueue
+            .filter { it.entityType == "PAYMENT_ALLOCATION" }
+            .mapTo(HashSet()) { it.entityId }
+
+        val localPayments = localDb.billingPaymentDao().getPayments(landlordId)
+        val unsyncedPaymentIds = HashSet<String>()
+        var seq = System.currentTimeMillis()
+        for (p in localPayments) {
+            if (p.syncStatus != "SYNCED") {
+                unsyncedPaymentIds.add(p.paymentId)
+                if (p.paymentId !in activePaymentIds) {
+                    syncDao.enqueueSync(
+                        SyncQueueEntity(
+                            operationId = "sync_${UUID.randomUUID().toString().replace("-", "").take(16)}",
+                            landlordId = landlordId,
+                            entityType = "PAYMENT",
+                            entityId = p.paymentId,
+                            operationType = "CREATE",
+                            payload = JSONObject().apply {
+                                put("paymentNumber", p.paymentNumber)
+                                put("tenantId", p.tenantId)
+                                put("unitId", p.unitId)
+                                put("billId", p.billId)
+                                put("amountPaise", p.amountPaise)
+                                put("paymentMethod", p.paymentMethod)
+                                put("paymentDate", p.paymentDate)
+                                put("recordedAt", p.recordedAt)
+                                if (p.transactionReference != null) put("transactionReference", p.transactionReference)
+                                if (p.notes != null) put("notes", p.notes)
+                                if (p.proofDocumentId != null) put("proofDocumentId", p.proofDocumentId)
+                                put("syncStatus", "PENDING_SYNC")
+                                put("paymentStatus", p.paymentStatus)
+                                if (p.receiptId != null) put("receiptId", p.receiptId)
+                                put("idempotencyKey", p.idempotencyKey)
+                                put("isRestored", true)
+                            }.toString(),
+                            createdAt = seq++,
+                            retryCount = 0,
+                            syncStatus = "PENDING_SYNC"
+                        )
+                    )
+                    activePaymentIds.add(p.paymentId)
+                }
+            }
+        }
+
+        if (unsyncedPaymentIds.isNotEmpty() || activePaymentIds.isNotEmpty()) {
+            val targetPayIds = unsyncedPaymentIds + activePaymentIds
+            val localAllocs = localDb.billingPaymentDao().getAllocations(landlordId)
+            for (a in localAllocs) {
+                if (a.paymentId in targetPayIds && a.allocationId !in activeAllocIds) {
+                    syncDao.enqueueSync(
+                        SyncQueueEntity(
+                            operationId = "sync_${UUID.randomUUID().toString().replace("-", "").take(16)}",
+                            landlordId = landlordId,
+                            entityType = "PAYMENT_ALLOCATION",
+                            entityId = a.allocationId,
+                            operationType = "CREATE",
+                            payload = JSONObject().apply {
+                                put("paymentId", a.paymentId)
+                                put("originalBillId", a.originalBillId)
+                                put("allocatedAmountPaise", a.allocatedAmountPaise)
+                            }.toString(),
+                            createdAt = seq++,
+                            retryCount = 0,
+                            syncStatus = "PENDING_SYNC"
+                        )
+                    )
+                    activeAllocIds.add(a.allocationId)
+                }
+            }
+        }
+    }
+
+    private suspend fun pushQueueItem(
+        item: SyncQueueEntity,
+        resolvedAllocationIdsThisPass: MutableSet<String>
+    ): Result<Unit> {
         val landlordId = item.landlordId
-        val docPath = if (item.entityType == "LANDLORD") {
+        val collection = if (item.entityType == "LANDLORD") null else collectionNameFor(item.entityType)
+        val docPath = if (collection == null) {
             "landlords/$landlordId"
         } else {
-            "landlords/$landlordId/${collectionNameFor(item.entityType)}/${item.entityId}"
+            "landlords/$landlordId/$collection/${item.entityId}"
         }
         return try {
             requireLandlordUid(landlordId)
             val json = JSONObject(item.payload)
 
             if (item.entityType == "PAYMENT" && item.operationType == "CREATE") {
-                pushPaymentWithConflictCheck(landlordId, item.entityId, json)
+                val committedAllocIds = pushPaymentWithConflictCheck(landlordId, item.entityId, json)
+                resolvedAllocationIdsThisPass.addAll(committedAllocIds)
                 return Result.success(Unit)
             }
 
-            val ref = if (item.entityType == "LANDLORD") {
-                landlordDoc(landlordId)
-            } else {
-                landlordDoc(landlordId).collection(collectionNameFor(item.entityType)).document(item.entityId)
+            if (item.entityType == "PAYMENT_ALLOCATION" && item.operationType == "CREATE") {
+                pushPaymentAllocationSafely(landlordId, item.entityId, json)
+                resolvedAllocationIdsThisPass.add(item.entityId)
+                return Result.success(Unit)
+            }
+
+            if (item.entityType == "BILL" && item.operationType == "UPDATE" && !json.optBoolean("isCorrection", false)) {
+                reconcileBillBalanceOnServer(landlordId, item.entityId)
+                return Result.success(Unit)
             }
 
             when (item.operationType) {
                 "DELETE" -> {
-                    if (item.entityType == "DOCUMENT" && storageService != null) {
-                        val cloudPath = json.optNonBlank("storagePath")
-                        if (!cloudPath.isNullOrBlank()) {
-                            storageService.deleteCloudFileIfOwned(landlordId, cloudPath)
-                        }
-                    }
-                    ref.delete().await()
+                    gateway.deleteDoc(landlordId, collection, item.entityId)
                 }
                 "CREATE" -> {
-                    if (item.entityType == "DOCUMENT" && storageService != null) {
-                        val uploadOutcome = maybeUploadLocalDocumentToStorage(landlordId, item.entityId, json)
-                        if (uploadOutcome.isFailure) {
-                            return Result.failure(
-                                uploadOutcome.exceptionOrNull()
-                                    ?: IllegalStateException("Attachment upload to Firebase Storage failed.")
-                            )
-                        }
-                    } else if (storageService != null) {
-                        maybeUploadEntityAssetToStorage(landlordId, item.entityType, item.entityId, json)
+                    if (item.entityType == "DOCUMENT") {
+                        json.put("uploadStatus", "LOCAL_ONLY")
                     }
-                    val existingSnap = ref.get().await()
-                    if (!existingSnap.exists()) {
+                    val existingSnap = gateway.getDoc(landlordId, collection, item.entityId)
+                    if (!existingSnap.exists) {
                         val map = buildCreateMap(item.entityType, landlordId, json)
-                        ref.set(map).await()
+                        gateway.setDoc(landlordId, collection, item.entityId, map)
                     } else if (isMutableOnCreateRetry(item.entityType, existingSnap)) {
                         val updateMap = buildUpdateMap(item.entityType, json)
                         if (updateMap.isNotEmpty()) {
-                            ref.update(updateMap).await()
+                            gateway.updateDoc(landlordId, collection, item.entityId, updateMap)
                         }
                     }
                 }
                 "UPDATE" -> {
-                    if (storageService != null && item.entityType != "DOCUMENT") {
-                        maybeUploadEntityAssetToStorage(landlordId, item.entityType, item.entityId, json)
-                    }
-                    val existingSnap = ref.get().await()
-                    if (!existingSnap.exists()) {
+                    val existingSnap = gateway.getDoc(landlordId, collection, item.entityId)
+                    if (!existingSnap.exists) {
                         val hydrated = hydratePayloadForCreate(item.entityType, landlordId, item.entityId, json)
                         if (hydrated != null) {
                             val map = buildCreateMap(item.entityType, landlordId, hydrated)
-                            ref.set(map).await()
+                            gateway.setDoc(landlordId, collection, item.entityId, map)
                         }
                     } else if (canApplyUpdate(item.entityType, existingSnap, json)) {
                         val updateMap = buildUpdateMap(item.entityType, json)
                         if (updateMap.isNotEmpty()) {
-                            ref.update(updateMap).await()
+                            gateway.updateDoc(landlordId, collection, item.entityId, updateMap)
                         }
                     }
                 }
@@ -303,6 +506,8 @@ class FirestoreSyncService(
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: MissingParentDependencyException) {
+            Result.failure(e)
         } catch (e: PaymentConflictException) {
             Result.failure(e)
         } catch (e: Exception) {
@@ -312,382 +517,21 @@ class FirestoreSyncService(
     }
 
     /**
-     * Uploads local entity photo/PDF assets (Property photo, Tenant photo, Landlord avatar, Receipt PDF)
-     * to structured Firebase Storage paths before writing metadata to Firestore.
-     * Preserves local cached copy via AttachmentStorageManager.indexCloudLocalFile.
-     */
-    private suspend fun maybeUploadEntityAssetToStorage(
-        landlordId: String,
-        entityType: String,
-        entityId: String,
-        json: JSONObject
-    ) {
-        val svc = storageService ?: return
-        val fieldName = when (entityType) {
-            "PROPERTY" -> "photoPath"
-            "TENANT", "LANDLORD" -> "profilePhotoPath"
-            "RECEIPT" -> "pdfStoragePath"
-            else -> return
-        }
-        val rawPath = json.optNonBlank(fieldName) ?: return
-        if (rawPath.startsWith("landlords/$landlordId/")) return
-
-        val uploadRes = svc.uploadEntityFile(
-            landlordId = landlordId,
-            entityType = entityType,
-            entityId = entityId,
-            localUriOrPath = rawPath
-        )
-        uploadRes.onSuccess { cloudPath ->
-            json.put(fieldName, cloudPath)
-            when (entityType) {
-                "PROPERTY" -> {
-                    localDb.propertyUnitDao().getProperty(landlordId, entityId)?.let { prop ->
-                        localDb.propertyUnitDao().upsertProperty(prop.copy(photoPath = cloudPath))
-                    }
-                }
-                "TENANT" -> {
-                    localDb.tenantTenancyDao().getTenant(landlordId, entityId)?.let { tenant ->
-                        localDb.tenantTenancyDao().upsertTenant(tenant.copy(profilePhotoPath = cloudPath))
-                    }
-                }
-                "LANDLORD" -> {
-                    localDb.landlordDao().getLandlord(landlordId)?.let { landlord ->
-                        localDb.landlordDao().upsert(landlord.copy(profilePhotoPath = cloudPath))
-                    }
-                }
-                "RECEIPT" -> {
-                    localDb.billingPaymentDao().getReceipts(landlordId)
-                        .firstOrNull { it.receiptId == entityId }
-                        ?.let { receipt ->
-                            localDb.billingPaymentDao().upsertReceipt(receipt.copy(pdfStoragePath = cloudPath))
-                        }
-                }
-            }
-        }
-    }
-
-    /**
-     * Uploads a local document binary to private Firebase Storage.
-     * Tracks UPLOADING -> UPLOADED/FAILED without deleting local files prior to cloud confirmation,
-     * and returns the real Result<String> so failures propagate to SyncQueue and UI diagnostics.
-     */
-    private suspend fun maybeUploadLocalDocumentToStorage(
-        landlordId: String,
-        documentId: String,
-        json: JSONObject
-    ): Result<String> {
-        val svc = storageService
-            ?: return Result.failure(IllegalStateException("Firebase Storage service is not configured."))
-        val docDao = localDb.documentNotificationSyncDao()
-        val existingLocal = docDao.getDocuments(landlordId).firstOrNull { it.documentId == documentId }
-        val status = existingLocal?.uploadStatus ?: json.optString("uploadStatus", "PENDING_UPLOAD")
-        val currentPath = existingLocal?.storagePath?.takeIf { it.isNotBlank() } ?: json.optString("storagePath", "")
-        if (status == "UPLOADED" && currentPath.startsWith("landlords/$landlordId/")) {
-            return Result.success(currentPath)
-        }
-        if (currentPath.isBlank()) {
-            return Result.failure(IllegalStateException("Attachment storage path is empty."))
-        }
-
-        val targetDoc = existingLocal ?: DocumentEntity(
-            documentId = documentId,
-            landlordId = landlordId,
-            propertyId = json.optNonBlank("propertyId"),
-            unitId = json.optNonBlank("unitId"),
-            tenantId = json.optNonBlank("tenantId"),
-            tenancyId = json.optNonBlank("tenancyId"),
-            billId = json.optNonBlank("billId"),
-            paymentId = json.optNonBlank("paymentId"),
-            documentType = json.optString("documentType", "OTHER"),
-            fileName = json.optString("fileName", "document"),
-            storagePath = currentPath,
-            mimeType = json.optString("mimeType", "application/octet-stream"),
-            fileSize = json.optLong("fileSize", 1L),
-            uploadedAt = System.currentTimeMillis(),
-            uploadStatus = "UPLOADING"
-        )
-
-        if (existingLocal != null) {
-            docDao.upsertDocument(existingLocal.copy(uploadStatus = "UPLOADING"))
-        }
-
-        val uploadRes = svc.uploadLocalDocument(targetDoc)
-        return uploadRes.onSuccess { cloudPath ->
-            json.put("storagePath", cloudPath)
-            json.put("uploadStatus", "UPLOADED")
-            if (existingLocal != null) {
-                docDao.upsertDocument(
-                    existingLocal.copy(storagePath = cloudPath, uploadStatus = "UPLOADED")
-                )
-            }
-        }.onFailure {
-            // Retain original local file and storagePath untouched; mark FAILED for automatic retry.
-            json.put("uploadStatus", "FAILED")
-            if (existingLocal != null) {
-                docDao.upsertDocument(existingLocal.copy(uploadStatus = "FAILED"))
-            }
-        }
-    }
-
-    /**
-     * Checks whether any pending/failed SyncQueue items or un-uploaded documents remain for [landlordId],
+     * Checks whether any pending/failed Firestore SyncQueue items remain for [landlordId],
      * used by SyncWorker to schedule exponential backoff retry instead of stopping early.
      */
     suspend fun hasPendingOrFailedWork(landlordId: String): Boolean {
         val dao = localDb.documentNotificationSyncDao()
-        val pendingQueue = dao.getPendingSyncItems(landlordId)
-        if (pendingQueue.isNotEmpty()) return true
-        val pendingDocs = dao.getDocuments(landlordId).any { doc ->
-            doc.uploadStatus in setOf("LOCAL_ONLY", "PENDING_UPLOAD", "FAILED", "UPLOADING") ||
-                (doc.uploadStatus == "UPLOADED" && !doc.storagePath.startsWith("landlords/$landlordId/"))
-        }
-        return pendingDocs
+        return dao.getPendingSyncItems(landlordId).isNotEmpty()
     }
 
-    /**
-     * Uploads all LOCAL_ONLY, PENDING_UPLOAD, FAILED, or stale UPLOADING documents for [landlordId]
-     * to Firebase Storage. Returns Pair(uploadedCount, failedCount) for backward compatibility.
-     */
-    suspend fun retryPendingDocumentUploads(landlordId: String): Pair<Int, Int> {
-        val batch = retryPendingDocumentUploadsDetailed(landlordId)
-        return batch.uploadedCount to batch.failedCount
-    }
-
-    /**
-     * Uploads all pending/failed documents for [landlordId] with real progress callbacks and exact
-     * per-attachment error details. Also retries un-uploaded local property/tenant photos.
-     */
-    suspend fun retryPendingDocumentUploadsDetailed(
-        landlordId: String,
-        onProgress: (AttachmentUploadProgress) -> Unit = {}
-    ): AttachmentSyncBatchResult = syncMutex.withLock {
-        requireLandlordUid(landlordId)
-        val batch = uploadPendingOrFailedDocumentsInternal(
-            landlordId = landlordId,
-            pushFirestoreRecord = true,
-            onlyDocumentId = null,
-            onProgress = onProgress
-        )
-        // Best-effort retry for local property/tenant photos not yet uploaded to Storage
-        retryPendingEntityPhotosInternal(landlordId)
-        batch
-    }
-
-    /**
-     * Retries uploading a single specific document immediately from Tenant Details or Preview.
-     */
-    suspend fun retrySingleDocumentUpload(
-        landlordId: String,
-        documentId: String,
-        onProgress: (AttachmentUploadProgress) -> Unit = {}
-    ): AttachmentSyncBatchResult = syncMutex.withLock {
-        requireLandlordUid(landlordId)
-        uploadPendingOrFailedDocumentsInternal(
-            landlordId = landlordId,
-            pushFirestoreRecord = true,
-            onlyDocumentId = documentId,
-            onProgress = onProgress
-        )
-    }
-
-    private suspend fun retryPendingEntityPhotosInternal(landlordId: String) {
-        val svc = storageService ?: return
-        val props = localDb.propertyUnitDao().getProperties(landlordId)
-        for (prop in props) {
-            val raw = prop.photoPath?.takeIf { it.isNotBlank() && !it.startsWith("landlords/$landlordId/") } ?: continue
-            svc.uploadEntityFile(landlordId, "PROPERTY", prop.propertyId, raw).onSuccess { cloudPath ->
-                localDb.propertyUnitDao().upsertProperty(prop.copy(photoPath = cloudPath))
-                runCatching {
-                    landlordDoc(landlordId).collection("properties").document(prop.propertyId)
-                        .update(mapOf("photoPath" to cloudPath, "updatedAt" to FieldValue.serverTimestamp()))
-                        .await()
-                }
-            }
-        }
-        val tenants = localDb.tenantTenancyDao().getTenants(landlordId)
-        for (tenant in tenants) {
-            val raw = tenant.profilePhotoPath?.takeIf { it.isNotBlank() && !it.startsWith("landlords/$landlordId/") } ?: continue
-            svc.uploadEntityFile(landlordId, "TENANT", tenant.tenantId, raw).onSuccess { cloudPath ->
-                localDb.tenantTenancyDao().upsertTenant(tenant.copy(profilePhotoPath = cloudPath))
-                runCatching {
-                    landlordDoc(landlordId).collection("tenants").document(tenant.tenantId)
-                        .update(mapOf("profilePhotoPath" to cloudPath, "updatedAt" to FieldValue.serverTimestamp()))
-                        .await()
-                }
-            }
-        }
-    }
-
-    private suspend fun uploadPendingOrFailedDocumentsInternal(
-        landlordId: String,
-        pushFirestoreRecord: Boolean,
-        onlyDocumentId: String? = null,
-        onProgress: (AttachmentUploadProgress) -> Unit = {}
-    ): AttachmentSyncBatchResult {
-        val svc = storageService ?: return AttachmentSyncBatchResult(0, 0)
-        val docDao = localDb.documentNotificationSyncDao()
-        val allDocs = docDao.getDocuments(landlordId)
-        val candidates = allDocs.filter { doc ->
-            val matchesId = onlyDocumentId == null || doc.documentId == onlyDocumentId
-            matchesId && (
-                doc.uploadStatus in setOf("LOCAL_ONLY", "PENDING_UPLOAD", "FAILED", "UPLOADING") ||
-                    (doc.uploadStatus == "UPLOADED" && !doc.storagePath.startsWith("landlords/$landlordId/"))
-                )
-        }
-        var uploaded = 0
-        var failed = 0
-        val failures = mutableListOf<AttachmentFailureDetail>()
-        val total = candidates.size
-
-        candidates.forEachIndexed { index, doc ->
-            onProgress(
-                AttachmentUploadProgress(
-                    currentIndex = index,
-                    totalCount = total,
-                    currentFileName = doc.fileName,
-                    bytesTransferred = 0L,
-                    totalBytes = doc.fileSize.coerceAtLeast(1L)
-                )
-            )
-            docDao.upsertDocument(doc.copy(uploadStatus = "UPLOADING"))
-            val uploadRes = svc.uploadLocalDocument(doc) { transferred, totalBytes ->
-                onProgress(
-                    AttachmentUploadProgress(
-                        currentIndex = index,
-                        totalCount = total,
-                        currentFileName = doc.fileName,
-                        bytesTransferred = transferred,
-                        totalBytes = totalBytes.coerceAtLeast(1L)
-                    )
-                )
-            }
-            uploadRes.onSuccess { cloudPath ->
-                val updatedDoc = doc.copy(storagePath = cloudPath, uploadStatus = "UPLOADED")
-                docDao.upsertDocument(updatedDoc)
-
-                // Mark any pending/failed sync queue CREATE entries for this document as SYNCED
-                val existingQueueItems = docDao.getPendingSyncItems(landlordId)
-                    .filter { it.entityType == "DOCUMENT" && it.entityId == doc.documentId }
-
-                var firestoreSynced = !pushFirestoreRecord
-                if (pushFirestoreRecord) {
-                    val fsRes = runCatching {
-                        val docRef = landlordDoc(landlordId).collection("documents").document(doc.documentId)
-                        val snap = docRef.get().await()
-                        if (!snap.exists()) {
-                            val payload = JSONObject().apply {
-                                if (updatedDoc.propertyId != null) put("propertyId", updatedDoc.propertyId)
-                                if (updatedDoc.unitId != null) put("unitId", updatedDoc.unitId)
-                                if (updatedDoc.tenantId != null) put("tenantId", updatedDoc.tenantId)
-                                if (updatedDoc.tenancyId != null) put("tenancyId", updatedDoc.tenancyId)
-                                if (updatedDoc.billId != null) put("billId", updatedDoc.billId)
-                                if (updatedDoc.paymentId != null) put("paymentId", updatedDoc.paymentId)
-                                put("documentType", updatedDoc.documentType)
-                                put("fileName", updatedDoc.fileName)
-                                put("storagePath", cloudPath)
-                                put("mimeType", updatedDoc.mimeType)
-                                put("fileSize", updatedDoc.fileSize)
-                                put("uploadStatus", "UPLOADED")
-                            }
-                            docRef.set(buildCreateMap("DOCUMENT", landlordId, payload)).await()
-                        } else {
-                            docRef.update(
-                                mapOf(
-                                    "storagePath" to cloudPath,
-                                    "uploadStatus" to "UPLOADED"
-                                )
-                            ).await()
-                        }
-                    }
-                    firestoreSynced = fsRes.isSuccess
-                    if (fsRes.isFailure) {
-                        // Queue a metadata-only UPDATE so Firestore converges without re-uploading binary
-                        docDao.enqueueSync(
-                            SyncQueueEntity(
-                                operationId = "sync_docmeta_${doc.documentId}",
-                                landlordId = landlordId,
-                                entityType = "DOCUMENT",
-                                entityId = doc.documentId,
-                                operationType = "UPDATE",
-                                payload = JSONObject().apply {
-                                    put("storagePath", cloudPath)
-                                    put("uploadStatus", "UPLOADED")
-                                }.toString(),
-                                createdAt = System.currentTimeMillis(),
-                                retryCount = 0,
-                                syncStatus = "PENDING_SYNC",
-                                lastError = fsRes.exceptionOrNull()?.localizedMessage
-                            )
-                        )
-                    }
-                }
-                if (firestoreSynced) {
-                    existingQueueItems.forEach { q ->
-                        docDao.updateSyncItemStatus(q.operationId, "SYNCED", q.retryCount, null)
-                    }
-                }
-                uploaded++
-            }.onFailure { err ->
-                val reason = err.message?.takeIf { it.isNotBlank() } ?: FirebaseStorageService.formatUploadError(err)
-                docDao.upsertDocument(doc.copy(uploadStatus = "FAILED"))
-                val existingQueueItems = docDao.getPendingSyncItems(landlordId)
-                    .filter { it.entityType == "DOCUMENT" && it.entityId == doc.documentId }
-                if (existingQueueItems.isEmpty()) {
-                    docDao.enqueueSync(
-                        SyncQueueEntity(
-                            operationId = "sync_docretry_${doc.documentId}",
-                            landlordId = landlordId,
-                            entityType = "DOCUMENT",
-                            entityId = doc.documentId,
-                            operationType = "CREATE",
-                            payload = JSONObject().apply {
-                                if (doc.propertyId != null) put("propertyId", doc.propertyId)
-                                if (doc.unitId != null) put("unitId", doc.unitId)
-                                if (doc.tenantId != null) put("tenantId", doc.tenantId)
-                                if (doc.tenancyId != null) put("tenancyId", doc.tenancyId)
-                                if (doc.billId != null) put("billId", doc.billId)
-                                if (doc.paymentId != null) put("paymentId", doc.paymentId)
-                                put("documentType", doc.documentType)
-                                put("fileName", doc.fileName)
-                                put("storagePath", doc.storagePath)
-                                put("mimeType", doc.mimeType)
-                                put("fileSize", doc.fileSize)
-                                put("uploadStatus", "FAILED")
-                            }.toString(),
-                            createdAt = System.currentTimeMillis(),
-                            retryCount = 1,
-                            syncStatus = "SYNC_FAILED",
-                            lastError = reason
-                        )
-                    )
-                } else {
-                    existingQueueItems.forEach { q ->
-                        docDao.updateSyncItemStatus(q.operationId, "SYNC_FAILED", q.retryCount + 1, reason)
-                    }
-                }
-                failures += AttachmentFailureDetail(
-                    documentId = doc.documentId,
-                    fileName = doc.fileName,
-                    errorMessage = reason
-                )
-                failed++
-            }
-        }
-        return AttachmentSyncBatchResult(
-            uploadedCount = uploaded,
-            failedCount = failed,
-            failures = failures
-        )
-    }
-
-    private fun isMutableOnCreateRetry(entityType: String, existingSnap: DocumentSnapshot): Boolean = when (entityType) {
+    private fun isMutableOnCreateRetry(entityType: String, existingSnap: RemoteDocument): Boolean = when (entityType) {
         "LANDLORD", "DEVICE", "PROPERTY", "UNIT", "TENANT", "DEPOSIT", "DOCUMENT", "NOTIFICATION", "TENANCY_REMINDER" -> true
         "TENANCY" -> existingSnap.getString("tenancyStatus") != "MOVED_OUT"
         else -> false
     }
 
-    private fun canApplyUpdate(entityType: String, existingSnap: DocumentSnapshot, json: JSONObject): Boolean = when (entityType) {
+    private fun canApplyUpdate(entityType: String, existingSnap: RemoteDocument, json: JSONObject): Boolean = when (entityType) {
         "TENANCY" -> {
             if (existingSnap.getString("tenancyStatus") != "MOVED_OUT") {
                 true
@@ -838,89 +682,359 @@ class FirestoreSyncService(
         }
     }
 
+    private fun RemoteDocument.toServerBillSnapshot(): ServerBillSnapshot = ServerBillSnapshot(
+        billId = id,
+        tenantId = getString("tenantId") ?: "",
+        billDate = getString("billDate") ?: "",
+        billingPeriodStart = getString("billingPeriodStart") ?: "",
+        rentAmountPaise = getLong("rentAmountPaise") ?: 0L,
+        electricityAmountPaise = getLong("electricityAmountPaise") ?: 0L,
+        previousOutstandingPaise = getLong("previousOutstandingPaise") ?: 0L,
+        totalCurrentChargesPaise = getLong("totalCurrentChargesPaise") ?: 0L,
+        totalPayablePaise = getLong("totalPayablePaise") ?: 0L,
+        totalPaidPaise = getLong("totalPaidPaise") ?: 0L,
+        remainingAmountPaise = getLong("remainingAmountPaise") ?: 0L,
+        status = getString("status") ?: "NOT_PAID",
+        createdAtMs = getTimestampMillis("createdAt", 0L)
+    )
+
+    private fun RemoteDocument.toServerPaymentSnapshot(): ServerPaymentSnapshot = ServerPaymentSnapshot(
+        paymentId = id,
+        tenantId = getString("tenantId") ?: "",
+        billId = getString("billId") ?: "",
+        amountPaise = getLong("amountPaise") ?: 0L,
+        paymentStatus = getString("paymentStatus") ?: "ACCEPTED",
+        idempotencyKey = getString("idempotencyKey") ?: id,
+        paymentDate = getString("paymentDate") ?: "",
+        createdAtMs = getTimestampMillis("createdAt", 0L)
+    )
+
+    private fun RemoteDocument.toServerAllocationSnapshot(): ServerAllocationSnapshot = ServerAllocationSnapshot(
+        allocationId = id,
+        paymentId = getString("paymentId") ?: "",
+        originalBillId = getString("originalBillId") ?: "",
+        allocatedAmountPaise = getLong("allocatedAmountPaise") ?: 0L
+    )
+
     /**
-     * Multi-device atomic transaction guard for offline payments:
-     * Verifies on the authoritative Firestore bill that accepting this payment does not exceed remaining balance.
-     * Promotes accepted payments from PENDING -> ACCEPTED and receipt from PROVISIONAL -> ISSUED.
-     * Flags conflicting overpayments as REJECTED / NEEDS_ATTENTION without silently overwriting!
+     * Authoritative, idempotent, multi-device atomic transaction guard for both newly recorded
+     * offline payments and backup-restored historical payments:
+     * - Verifies parent tenant and all referenced bills exist on Firestore (defers cleanly if not).
+     * - Computes authoritative server remaining obligation strictly from Firestore bills minus
+     *   active server paymentAllocations (never trusting a stale/denormalized remainingAmountPaise=0
+     *   that has no backing server payment/allocation).
+     * - Rejects genuine multi-device duplicate/overpayment conflicts with integer-paise formatting.
+     * - Atomically writes payment, original paymentAllocations, authoritative bill balances, and receipt.
+     * - Marks local Room PaymentEntity as SYNCED ONLY AFTER Firestore transaction confirms.
+     *
+     * @return list of allocationIds confirmed/committed on Firestore during this transaction.
      */
     private suspend fun pushPaymentWithConflictCheck(
         landlordId: String,
         paymentId: String,
         json: JSONObject
-    ) {
-        val root = landlordDoc(landlordId)
-        val paymentRef = root.collection("payments").document(paymentId)
-        val billId = json.getString("billId")
-        val billRef = root.collection("bills").document(billId)
+    ): List<String> {
+        val tenantId = json.getString("tenantId")
+        val primaryBillId = json.getString("billId")
         val amountPaise = json.getLong("amountPaise")
         val receiptId = json.optString("receiptId", "").ifBlank { null }
+        val idempotencyKey = json.optString("idempotencyKey", "").ifBlank { paymentId }
+        val requestedPaymentStatus = json.optString("paymentStatus", "ACCEPTED").ifBlank { "ACCEPTED" }
 
-        val receiptRef = receiptId?.let { root.collection("receipts").document(it) }
+        // Pre-query authoritative tenant scope outside the transaction (Firestore Android SDK
+        // restricts collection queries inside runTransaction; every touched document is then
+        // re-read transactionally inside runTransaction for optimistic concurrency safety).
+        val tenantDoc = gateway.getDoc(landlordId, "tenants", tenantId)
+        val tenantBillDocs = gateway.queryWhereEqual(landlordId, "bills", "tenantId", tenantId)
+        val tenantPaymentDocs = gateway.queryWhereEqual(landlordId, "payments", "tenantId", tenantId)
+        val candidateBillIds = (tenantBillDocs.map { it.id } + primaryBillId).distinct()
+        val serverAllocDocs = if (candidateBillIds.isNotEmpty()) {
+            gateway.queryWhereIn(landlordId, "paymentAllocations", "originalBillId", candidateBillIds)
+        } else {
+            emptyList()
+        }
 
-        db.runTransaction { tx ->
-            // Firestore requires ALL reads to execute before ANY writes in a transaction.
-            val existingPay = tx.get(paymentRef)
-            if (existingPay.exists()) {
-                // Idempotent retry — already recorded on server
-                return@runTransaction
+        val localAllocsForPayment = localDb.billingPaymentDao()
+            .getAllocations(landlordId)
+            .filter { it.paymentId == paymentId }
+
+        val allCandidateBillIds = (candidateBillIds + localAllocsForPayment.map { it.originalBillId }).distinct()
+        val preServerPayments = tenantPaymentDocs.map { it.toServerPaymentSnapshot() }
+        val preServerAllocs = serverAllocDocs.map { it.toServerAllocationSnapshot() }
+
+        // Candidate allocation IDs we might write (read inside tx first to prevent duplicate writes)
+        val candidateAllocIds = (
+            localAllocsForPayment.map { it.allocationId } +
+                allCandidateBillIds.map { bId -> "alc_${paymentId.take(24)}_${bId.take(24)}" }
+            ).distinct()
+
+        data class TxOutcome(
+            val resolvedPaymentStatus: String,
+            val committedAllocationIds: List<String>,
+            val isReversed: Boolean
+        )
+
+        val outcome = gateway.runTransaction(landlordId) { tx ->
+            // Firestore requires ALL reads before ANY writes in a transaction.
+            val existingPaySnap = tx.getDoc("payments", paymentId)
+            val txBillSnaps = allCandidateBillIds.map { bId -> tx.getDoc("bills", bId) }
+            val txAllocSnapsById = candidateAllocIds.associateWith { aId -> tx.getDoc("paymentAllocations", aId) }
+            val receiptSnap = receiptId?.let { tx.getDoc("receipts", it) }
+
+            val liveServerBills = txBillSnaps
+                .filter { it.exists }
+                .map { it.toServerBillSnapshot() }
+
+            val liveServerPayments = buildList {
+                addAll(preServerPayments)
+                if (existingPaySnap.exists && preServerPayments.none { it.paymentId == paymentId }) {
+                    add(existingPaySnap.toServerPaymentSnapshot())
+                }
             }
-            val billSnap = tx.get(billRef)
-            val rSnap = receiptRef?.let { tx.get(it) }
 
-            if (billSnap.exists()) {
-                val serverRemaining = billSnap.getLong("remainingAmountPaise") ?: 0L
-                val serverTotalPayable = billSnap.getLong("totalPayablePaise") ?: 0L
-                val serverTotalPaid = billSnap.getLong("totalPaidPaise") ?: 0L
-                if (amountPaise > serverRemaining) {
-                    throw PaymentConflictException(
-                        "Multi-device conflict: Payment of ₹${amountPaise / 100.0} exceeds remaining server balance of ₹${serverRemaining / 100.0}."
+            val liveServerAllocs = buildList {
+                addAll(preServerAllocs)
+                val seenIds = preServerAllocs.mapTo(HashSet()) { it.allocationId }
+                txAllocSnapsById.values.filter { it.exists && it.id !in seenIds }.forEach { snap ->
+                    add(snap.toServerAllocationSnapshot())
+                }
+            }
+
+            val decision = SyncReconciliationEngine.validateAndPlanPaymentSync(
+                paymentId = paymentId,
+                tenantId = tenantId,
+                primaryBillId = primaryBillId,
+                amountPaise = amountPaise,
+                idempotencyKey = idempotencyKey,
+                requestedPaymentStatus = requestedPaymentStatus,
+                tenantExistsOnServer = tenantDoc.exists,
+                serverBills = liveServerBills,
+                serverPayments = liveServerPayments,
+                serverAllocations = liveServerAllocs,
+                localAllocationsForPayment = localAllocsForPayment
+            )
+
+            when (decision) {
+                is PaymentSyncDecision.MissingDependency -> {
+                    throw MissingParentDependencyException(decision.reason)
+                }
+                is PaymentSyncDecision.Conflict -> {
+                    throw PaymentConflictException(decision.reason)
+                }
+                is PaymentSyncDecision.AlreadyOnServer -> {
+                    val writtenAllocs = mutableListOf<String>()
+                    for (alc in decision.missingAllocationsToWrite) {
+                        val snap = txAllocSnapsById[alc.allocationId]
+                        if (snap == null || !snap.exists) {
+                            val alcMap = buildCreateMap(
+                                "PAYMENT_ALLOCATION",
+                                landlordId,
+                                JSONObject().apply {
+                                    put("paymentId", alc.paymentId)
+                                    put("originalBillId", alc.originalBillId)
+                                    put("allocatedAmountPaise", alc.allocatedAmountPaise)
+                                }
+                            )
+                            tx.setDoc("paymentAllocations", alc.allocationId, alcMap)
+                        }
+                        writtenAllocs.add(alc.allocationId)
+                    }
+                    for (bu in decision.billUpdates) {
+                        tx.updateDoc(
+                            "bills",
+                            bu.billId,
+                            mapOf(
+                                "totalPaidPaise" to bu.totalPaidPaise,
+                                "remainingAmountPaise" to bu.remainingAmountPaise,
+                                "status" to bu.status,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                    val isRev = decision.serverPaymentStatus.equals("REVERSED", ignoreCase = true)
+                    if (receiptId != null && receiptSnap != null && receiptSnap.exists &&
+                        !isRev && receiptSnap.getString("status") != "VOIDED" &&
+                        receiptSnap.getString("status") != "ISSUED"
+                    ) {
+                        tx.updateDoc(
+                            "receipts",
+                            receiptId,
+                            mapOf(
+                                "status" to "ISSUED",
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                    TxOutcome(
+                        resolvedPaymentStatus = decision.serverPaymentStatus,
+                        committedAllocationIds = (localAllocsForPayment.map { it.allocationId } + writtenAllocs).distinct(),
+                        isReversed = isRev
                     )
                 }
-                val newPaid = serverTotalPaid + amountPaise
-                val newRem = serverTotalPayable - newPaid
-                val newStatus = when {
-                    newRem == 0L -> "PAID"
-                    newPaid > 0L -> "PARTIALLY_PAID"
-                    else -> "NOT_PAID"
+                is PaymentSyncDecision.WritePaymentAndReconcileBills -> {
+                    val payPayload = buildCreateMap("PAYMENT", landlordId, json).toMutableMap()
+                    payPayload["syncStatus"] = "SYNCED"
+                    payPayload["paymentStatus"] = decision.resolvedPaymentStatus
+                    tx.setDoc("payments", paymentId, payPayload)
+
+                    val committedAllocs = mutableListOf<String>()
+                    for (alc in decision.allocationsToWrite) {
+                        val snap = txAllocSnapsById[alc.allocationId]
+                        if (snap == null || !snap.exists) {
+                            val alcMap = buildCreateMap(
+                                "PAYMENT_ALLOCATION",
+                                landlordId,
+                                JSONObject().apply {
+                                    put("paymentId", alc.paymentId)
+                                    put("originalBillId", alc.originalBillId)
+                                    put("allocatedAmountPaise", alc.allocatedAmountPaise)
+                                }
+                            )
+                            tx.setDoc("paymentAllocations", alc.allocationId, alcMap)
+                        }
+                        committedAllocs.add(alc.allocationId)
+                    }
+
+                    for (bu in decision.billUpdates) {
+                        tx.updateDoc(
+                            "bills",
+                            bu.billId,
+                            mapOf(
+                                "totalPaidPaise" to bu.totalPaidPaise,
+                                "remainingAmountPaise" to bu.remainingAmountPaise,
+                                "status" to bu.status,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+
+                    val isRev = decision.resolvedPaymentStatus.equals("REVERSED", ignoreCase = true)
+                    if (receiptId != null && receiptSnap != null && receiptSnap.exists &&
+                        !isRev && receiptSnap.getString("status") != "VOIDED"
+                    ) {
+                        tx.updateDoc(
+                            "receipts",
+                            receiptId,
+                            mapOf(
+                                "status" to "ISSUED",
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                    TxOutcome(
+                        resolvedPaymentStatus = decision.resolvedPaymentStatus,
+                        committedAllocationIds = committedAllocs,
+                        isReversed = isRev
+                    )
                 }
-                tx.update(
-                    billRef,
-                    mapOf(
-                        "totalPaidPaise" to newPaid,
-                        "remainingAmountPaise" to newRem,
-                        "status" to newStatus,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
             }
+        }
 
-            val payPayload = buildCreateMap("PAYMENT", landlordId, json).toMutableMap()
-            payPayload["syncStatus"] = "SYNCED"
-            payPayload["paymentStatus"] = "ACCEPTED"
-            tx.set(paymentRef, payPayload)
-
-            if (receiptRef != null && rSnap != null && rSnap.exists()) {
-                tx.update(
-                    receiptRef,
-                    mapOf(
-                        "status" to "ISSUED",
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-            }
-        }.await()
-
-        // Mark local Room payment & receipt as server-accepted
+        // ONLY AFTER Firestore transaction confirms persistence: update local Room payment, receipt & allocation queue
         val localPay = localDb.billingPaymentDao().getPayment(landlordId, paymentId)
         if (localPay != null) {
             localDb.billingPaymentDao().upsertPayment(
-                localPay.copy(syncStatus = "SYNCED", paymentStatus = "ACCEPTED")
+                localPay.copy(
+                    syncStatus = "SYNCED",
+                    paymentStatus = outcome.resolvedPaymentStatus
+                )
             )
-            val localReceipt = localDb.billingPaymentDao().getReceiptForPayment(landlordId, paymentId)
-            if (localReceipt != null) {
-                localDb.billingPaymentDao().upsertReceipt(localReceipt.copy(status = "ISSUED"))
+            if (!outcome.isReversed) {
+                val localReceipt = localDb.billingPaymentDao().getReceiptForPayment(landlordId, paymentId)
+                if (localReceipt != null && localReceipt.status != "VOIDED") {
+                    localDb.billingPaymentDao().upsertReceipt(localReceipt.copy(status = "ISSUED"))
+                }
             }
+        }
+        val syncDao = localDb.documentNotificationSyncDao()
+        for (alcId in outcome.committedAllocationIds) {
+            syncDao.markEntityQueueSynced(landlordId, "PAYMENT_ALLOCATION", alcId)
+        }
+        return outcome.committedAllocationIds
+    }
+
+    /**
+     * Standalone idempotent handler for PAYMENT_ALLOCATION CREATE queue items.
+     * Verifies both parent payment and originalBill exist on Firestore before writing,
+     * and reconciles server bill balances if needed.
+     */
+    private suspend fun pushPaymentAllocationSafely(
+        landlordId: String,
+        allocationId: String,
+        json: JSONObject
+    ) {
+        val paymentId = json.getString("paymentId")
+        val originalBillId = json.getString("originalBillId")
+
+        val existingAlloc = gateway.getDoc(landlordId, "paymentAllocations", allocationId)
+        if (existingAlloc.exists) {
+            return
+        }
+
+        val parentPayment = gateway.getDoc(landlordId, "payments", paymentId)
+        if (!parentPayment.exists) {
+            throw MissingParentDependencyException(
+                "Waiting for payment $paymentId to sync before syncing allocation $allocationId."
+            )
+        }
+        val parentBill = gateway.getDoc(landlordId, "bills", originalBillId)
+        if (!parentBill.exists) {
+            throw MissingParentDependencyException(
+                "Waiting for bill $originalBillId to sync before syncing allocation $allocationId."
+            )
+        }
+
+        val map = buildCreateMap("PAYMENT_ALLOCATION", landlordId, json)
+        gateway.setDoc(landlordId, "paymentAllocations", allocationId, map)
+
+        // Reconcile tenant bill balances from authoritative server allocations
+        val tenantId = parentBill.getString("tenantId").orEmpty()
+        if (tenantId.isNotBlank()) {
+            reconcileTenantBillsOnServer(landlordId, tenantId)
+        }
+    }
+
+    private suspend fun reconcileBillBalanceOnServer(landlordId: String, billId: String) {
+        val billDoc = gateway.getDoc(landlordId, "bills", billId)
+        if (!billDoc.exists) {
+            throw MissingParentDependencyException("Waiting for bill $billId to be created before updating balance.")
+        }
+        val tenantId = billDoc.getString("tenantId").orEmpty()
+        if (tenantId.isNotBlank()) {
+            reconcileTenantBillsOnServer(landlordId, tenantId)
+        }
+    }
+
+    private suspend fun reconcileTenantBillsOnServer(landlordId: String, tenantId: String) {
+        val billDocs = gateway.queryWhereEqual(landlordId, "bills", "tenantId", tenantId)
+        if (billDocs.isEmpty()) return
+        val paymentDocs = gateway.queryWhereEqual(landlordId, "payments", "tenantId", tenantId)
+        val billIds = billDocs.map { it.id }
+        val allocDocs = gateway.queryWhereIn(landlordId, "paymentAllocations", "originalBillId", billIds)
+
+        val sortedBills = billDocs.map { it.toServerBillSnapshot() }.sortedWith(
+            compareBy<ServerBillSnapshot> { it.billDate }
+                .thenBy { it.billingPeriodStart }
+                .thenBy { it.createdAtMs }
+                .thenBy { it.billId }
+        )
+        val updates = SyncReconciliationEngine.recomputeBillUpdates(
+            sortedBills = sortedBills,
+            allServerPayments = paymentDocs.map { it.toServerPaymentSnapshot() },
+            allAllocations = allocDocs.map { it.toServerAllocationSnapshot() }
+        )
+        for (bu in updates) {
+            gateway.updateDoc(
+                landlordId,
+                "bills",
+                bu.billId,
+                mapOf(
+                    "totalPaidPaise" to bu.totalPaidPaise,
+                    "remainingAmountPaise" to bu.remainingAmountPaise,
+                    "status" to bu.status,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
         }
     }
 
@@ -1162,7 +1276,16 @@ class FirestoreSyncService(
                 raw["message"] = j.getString("message").take(500)
                 raw["notificationType"] = j.getString("notificationType")
                 raw["relatedEntityId"] = j.optNonBlank("relatedEntityId")?.take(128)
+                raw["relatedEntityType"] = j.optNonBlank("relatedEntityType")?.take(60)
+                raw["propertyId"] = j.optNonBlank("propertyId")?.take(128)
+                raw["unitId"] = j.optNonBlank("unitId")?.take(128)
+                raw["tenantId"] = j.optNonBlank("tenantId")?.take(128)
+                raw["tenancyId"] = j.optNonBlank("tenancyId")?.take(128)
+                raw["billId"] = j.optNonBlank("billId")?.take(128)
+                raw["paymentId"] = j.optNonBlank("paymentId")?.take(128)
+                raw["billingPeriod"] = j.optNonBlank("billingPeriod")?.take(40)
                 raw["read"] = j.optBoolean("read", false)
+                raw["resolved"] = j.optBoolean("resolved", false)
                 raw["createdAt"] = FieldValue.serverTimestamp()
             }
             "AUDIT_LOG" -> {
@@ -1333,6 +1456,8 @@ class FirestoreSyncService(
             }
             "NOTIFICATION" -> {
                 if (j.has("read")) raw["read"] = j.getBoolean("read")
+                if (j.has("resolved")) raw["resolved"] = j.getBoolean("resolved")
+                raw["message"] = j.optNonBlank("message")?.take(500)
             }
             "TENANCY_REMINDER" -> {
                 raw["propertyId"] = j.optNonBlank("propertyId")
@@ -1357,19 +1482,17 @@ class FirestoreSyncService(
         return raw.filterValues { it != null } as Map<String, Any>
     }
 
-    private fun DocumentSnapshot.tsMillis(field: String): Long =
-        getTimestamp(field, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)?.toDate()?.time
-            ?: System.currentTimeMillis()
+    private fun RemoteDocument.tsMillis(field: String): Long = getTimestampMillis(field)
 
     /**
      * Pulls remote Firestore collections for [landlordId] and merges into local Room database
-     * so multiple registered devices stay automatically synchronized.
+     * so multiple registered devices stay automatically synchronized without clobbering
+     * unsynced local payments or their locally computed bill balances.
      */
     private suspend fun pullRemoteChanges(landlordId: String) {
-        val root = landlordDoc(landlordId)
         try {
-            val lSnap = root.get().await()
-            if (lSnap.exists()) {
+            val lSnap = gateway.getDoc(landlordId, null, landlordId)
+            if (lSnap.exists) {
                 localDb.landlordDao().upsert(
                     LandlordEntity(
                         landlordId = landlordId,
@@ -1385,7 +1508,7 @@ class FirestoreSyncService(
                 )
             }
 
-            root.collection("devices").get().await().documents.forEach { d ->
+            gateway.listCollection(landlordId, "devices").forEach { d ->
                 localDb.landlordDao().upsertDevice(
                     UserDeviceEntity(
                         deviceId = d.id,
@@ -1400,7 +1523,7 @@ class FirestoreSyncService(
                 )
             }
 
-            root.collection("properties").get().await().documents.forEach { d ->
+            gateway.listCollection(landlordId, "properties").forEach { d ->
                 localDb.propertyUnitDao().upsertProperty(
                     PropertyEntity(
                         propertyId = d.id,
@@ -1419,7 +1542,7 @@ class FirestoreSyncService(
                 )
             }
 
-            root.collection("units").get().await().documents.forEach { d ->
+            gateway.listCollection(landlordId, "units").forEach { d ->
                 localDb.propertyUnitDao().upsertUnit(
                     UnitEntity(
                         unitId = d.id,
@@ -1440,7 +1563,7 @@ class FirestoreSyncService(
                 )
             }
 
-            root.collection("tenants").get().await().documents.forEach { d ->
+            gateway.listCollection(landlordId, "tenants").forEach { d ->
                 localDb.tenantTenancyDao().upsertTenant(
                     TenantEntity(
                         tenantId = d.id,
@@ -1457,7 +1580,7 @@ class FirestoreSyncService(
                 )
             }
 
-            root.collection("tenancies").get().await().documents.forEach { d ->
+            gateway.listCollection(landlordId, "tenancies").forEach { d ->
                 localDb.tenantTenancyDao().upsertTenancy(
                     TenancyEntity(
                         tenancyId = d.id,
@@ -1483,7 +1606,7 @@ class FirestoreSyncService(
                 )
             }
 
-            root.collection("rateHistory").get().await().documents.forEach { d ->
+            gateway.listCollection(landlordId, "rateHistory").forEach { d ->
                 localDb.electricityDao().upsertRate(
                     RateHistoryEntity(
                         rateId = d.id,
@@ -1499,7 +1622,7 @@ class FirestoreSyncService(
                 )
             }
 
-            root.collection("meterReadings").get().await().documents.forEach { d ->
+            gateway.listCollection(landlordId, "meterReadings").forEach { d ->
                 localDb.electricityDao().upsertReading(
                     MeterReadingEntity(
                         readingId = d.id,
@@ -1523,7 +1646,24 @@ class FirestoreSyncService(
                 )
             }
 
-            root.collection("bills").get().await().documents.forEach { d ->
+            // Identify tenants that still have unsynced local payments so pull never regresses
+            // their locally reconciled bill totals before those payments finish uploading.
+            val syncDao = localDb.documentNotificationSyncDao()
+            val unsyncedPaymentIds = syncDao.getReconcilableSyncItems(landlordId)
+                .filter { it.entityType == "PAYMENT" }
+                .mapTo(HashSet()) { it.entityId }
+            val localPaymentsById = localDb.billingPaymentDao().getPayments(landlordId)
+                .associateBy { it.paymentId }
+            val tenantsWithUnsyncedPayments = unsyncedPaymentIds
+                .mapNotNull { localPaymentsById[it]?.tenantId }
+                .toHashSet()
+            val existingLocalBills = localDb.billingPaymentDao().getBills(landlordId)
+                .associateBy { it.billId }
+
+            gateway.listCollection(landlordId, "bills").forEach { d ->
+                val tenantId = d.getString("tenantId") ?: ""
+                val localBill = existingLocalBills[d.id]
+                val preserveLocalPaidSnapshot = localBill != null && tenantId in tenantsWithUnsyncedPayments
                 localDb.billingPaymentDao().upsertBill(
                     BillEntity(
                         billId = d.id,
@@ -1531,7 +1671,7 @@ class FirestoreSyncService(
                         billNumber = d.getString("billNumber") ?: "",
                         propertyId = d.getString("propertyId") ?: "",
                         unitId = d.getString("unitId") ?: "",
-                        tenantId = d.getString("tenantId") ?: "",
+                        tenantId = tenantId,
                         tenancyId = d.getString("tenancyId") ?: "",
                         billingPeriodStart = d.getString("billingPeriodStart") ?: "",
                         billingPeriodEnd = d.getString("billingPeriodEnd") ?: "",
@@ -1541,9 +1681,9 @@ class FirestoreSyncService(
                         previousOutstandingPaise = d.getLong("previousOutstandingPaise") ?: 0L,
                         totalCurrentChargesPaise = d.getLong("totalCurrentChargesPaise") ?: 0L,
                         totalPayablePaise = d.getLong("totalPayablePaise") ?: 0L,
-                        totalPaidPaise = d.getLong("totalPaidPaise") ?: 0L,
-                        remainingAmountPaise = d.getLong("remainingAmountPaise") ?: 0L,
-                        status = d.getString("status") ?: "NOT_PAID",
+                        totalPaidPaise = if (preserveLocalPaidSnapshot) localBill!!.totalPaidPaise else (d.getLong("totalPaidPaise") ?: 0L),
+                        remainingAmountPaise = if (preserveLocalPaidSnapshot) localBill!!.remainingAmountPaise else (d.getLong("remainingAmountPaise") ?: 0L),
+                        status = if (preserveLocalPaidSnapshot) localBill!!.status else (d.getString("status") ?: "NOT_PAID"),
                         calculationSnapshot = d.getString("calculationSnapshot"),
                         correctionVersion = (d.getLong("correctionVersion") ?: 1L).toInt(),
                         createdAt = d.tsMillis("createdAt"),
@@ -1552,7 +1692,27 @@ class FirestoreSyncService(
                 )
             }
 
-            root.collection("payments").get().await().documents.forEach { d ->
+            val remoteLineItems = gateway.listCollection(landlordId, "billLineItems").map { d ->
+                BillLineItemEntity(
+                    lineItemId = d.id,
+                    landlordId = landlordId,
+                    billId = d.getString("billId") ?: "",
+                    itemType = d.getString("itemType") ?: "RENT",
+                    description = d.getString("description") ?: "",
+                    quantity = d.getLong("quantity") ?: 1L,
+                    unitRatePaise = d.getLong("unitRatePaise") ?: 0L,
+                    amountPaise = d.getLong("amountPaise") ?: 0L,
+                    referenceId = d.getString("referenceId")
+                )
+            }
+            if (remoteLineItems.isNotEmpty()) {
+                localDb.billingPaymentDao().upsertLineItems(remoteLineItems)
+            }
+
+            val remoteAllocs = gateway.listCollection(landlordId, "paymentAllocations")
+            val remoteAllocIdsByPayment = remoteAllocs.groupBy { it.getString("paymentId") ?: "" }
+
+            gateway.listCollection(landlordId, "payments").forEach { d ->
                 localDb.billingPaymentDao().upsertPayment(
                     PaymentEntity(
                         paymentId = d.id,
@@ -1568,18 +1728,21 @@ class FirestoreSyncService(
                         transactionReference = d.getString("transactionReference"),
                         notes = d.getString("notes"),
                         proofDocumentId = d.getString("proofDocumentId"),
-                        syncStatus = d.getString("syncStatus") ?: "SYNCED",
+                        syncStatus = "SYNCED",
                         paymentStatus = d.getString("paymentStatus") ?: "ACCEPTED",
                         receiptId = d.getString("receiptId"),
                         idempotencyKey = d.getString("idempotencyKey") ?: d.id,
                         createdAt = d.tsMillis("createdAt")
                     )
                 )
+                if (d.id in unsyncedPaymentIds && remoteAllocIdsByPayment[d.id].orEmpty().isNotEmpty()) {
+                    syncDao.markEntityQueueSynced(landlordId, "PAYMENT", d.id)
+                }
             }
 
-            root.collection("paymentAllocations").get().await().documents.forEach { d ->
+            if (remoteAllocs.isNotEmpty()) {
                 localDb.billingPaymentDao().upsertAllocations(
-                    listOf(
+                    remoteAllocs.map { d ->
                         PaymentAllocationEntity(
                             allocationId = d.id,
                             landlordId = landlordId,
@@ -1588,11 +1751,14 @@ class FirestoreSyncService(
                             allocatedAmountPaise = d.getLong("allocatedAmountPaise") ?: 0L,
                             createdAt = d.tsMillis("createdAt")
                         )
-                    )
+                    }
                 )
+                remoteAllocs.forEach { d ->
+                    syncDao.markEntityQueueSynced(landlordId, "PAYMENT_ALLOCATION", d.id)
+                }
             }
 
-            root.collection("deposits").get().await().documents.forEach { d ->
+            gateway.listCollection(landlordId, "deposits").forEach { d ->
                 localDb.tenantTenancyDao().upsertDeposit(
                     DepositEntity(
                         depositId = d.id,
@@ -1611,7 +1777,7 @@ class FirestoreSyncService(
                 )
             }
 
-            root.collection("receipts").get().await().documents.forEach { d ->
+            gateway.listCollection(landlordId, "receipts").forEach { d ->
                 localDb.billingPaymentDao().upsertReceipt(
                     ReceiptEntity(
                         receiptId = d.id,
@@ -1630,28 +1796,16 @@ class FirestoreSyncService(
 
             val existingDocsById = localDb.documentNotificationSyncDao().getDocuments(landlordId)
                 .associateBy { it.documentId }
-            root.collection("documents").get().await().documents.forEach { d ->
+            gateway.listCollection(landlordId, "documents").forEach { d ->
                 val remotePath = d.getString("storagePath") ?: ""
-                val remoteStatus = d.getString("uploadStatus") ?: "UPLOADED"
                 val localExisting = existingDocsById[d.id]
-                // Never clobber a locally verified cloud upload with a stale remote FAILED/PENDING status,
-                // and preserve local storagePath when remote hasn't received a valid cloud path yet.
-                val keepLocalUploaded = localExisting != null &&
-                    localExisting.uploadStatus == "UPLOADED" &&
-                    localExisting.storagePath.startsWith("landlords/$landlordId/") &&
-                    (remoteStatus != "UPLOADED" || !remotePath.startsWith("landlords/$landlordId/"))
-                val keepLocalPendingPath = localExisting != null &&
-                    !remotePath.startsWith("landlords/$landlordId/") &&
-                    localExisting.storagePath.isNotBlank()
-                val resolvedPath = when {
-                    keepLocalUploaded -> localExisting.storagePath
-                    keepLocalPendingPath -> localExisting.storagePath
-                    else -> remotePath
-                }
-                val resolvedStatus = when {
-                    keepLocalUploaded -> "UPLOADED"
-                    keepLocalPendingPath -> localExisting.uploadStatus
-                    else -> remoteStatus
+                // Attachments are stored locally on-device; preserve this device's local path if present.
+                val resolvedPath = if (localExisting != null && localExisting.storagePath.isNotBlank() &&
+                    !localExisting.storagePath.startsWith("landlords/")
+                ) {
+                    localExisting.storagePath
+                } else {
+                    remotePath
                 }
                 localDb.documentNotificationSyncDao().upsertDocument(
                     DocumentEntity(
@@ -1669,27 +1823,41 @@ class FirestoreSyncService(
                         mimeType = d.getString("mimeType") ?: "application/octet-stream",
                         fileSize = d.getLong("fileSize") ?: 0L,
                         uploadedAt = d.tsMillis("createdAt"),
-                        uploadStatus = resolvedStatus
+                        uploadStatus = "LOCAL_ONLY"
                     )
                 )
             }
 
-            root.collection("notifications").get().await().documents.forEach { d ->
+            gateway.listCollection(landlordId, "notifications").forEach { d ->
+                val type = d.getString("notificationType")
+                if (!NotificationTypes.isAllowed(type)) return@forEach
+                val existing = localDb.documentNotificationSyncDao().getNotification(landlordId, d.id)
+                val remoteRead = d.getBoolean("read") ?: false
+                val remoteResolved = d.getBoolean("resolved") ?: false
                 localDb.documentNotificationSyncDao().upsertNotification(
                     NotificationEntity(
                         notificationId = d.id,
                         landlordId = landlordId,
                         title = d.getString("title") ?: "",
                         message = d.getString("message") ?: "",
-                        notificationType = d.getString("notificationType") ?: "BACKUP_SYNC",
+                        notificationType = type!!,
                         relatedEntityId = d.getString("relatedEntityId"),
-                        isRead = d.getBoolean("read") ?: false,
-                        createdAt = d.tsMillis("createdAt")
+                        isRead = remoteRead || (existing?.isRead == true && remoteResolved),
+                        createdAt = d.tsMillis("createdAt"),
+                        relatedEntityType = d.getString("relatedEntityType"),
+                        propertyId = d.getString("propertyId"),
+                        unitId = d.getString("unitId"),
+                        tenantId = d.getString("tenantId"),
+                        tenancyId = d.getString("tenancyId"),
+                        billId = d.getString("billId"),
+                        paymentId = d.getString("paymentId"),
+                        billingPeriod = d.getString("billingPeriod"),
+                        isResolved = remoteResolved || (existing?.isResolved == true)
                     )
                 )
             }
 
-            root.collection("tenancyReminders").get().await().documents.forEach { d ->
+            gateway.listCollection(landlordId, "tenancyReminders").forEach { d ->
                 val remote = TenancyReminderEntity(
                     reminderId = d.id,
                     landlordId = landlordId,
@@ -1757,7 +1925,7 @@ class FirestoreSyncService(
     }
 
     /**
-     * Deletes ONLY the authenticated landlord's business subcollections & Storage files in Firebase,
+     * Deletes ONLY the authenticated landlord's business subcollections in Firestore,
      * preserving the landlord root document, devices subcollection, and authentication state.
      */
     suspend fun clearAllLandlordBusinessData(landlordId: String): Result<Unit> = syncMutex.withLock {
@@ -1765,19 +1933,21 @@ class FirestoreSyncService(
     }
 
     private suspend fun clearAllLandlordBusinessDataInternal(landlordId: String): Result<Unit> {
-        var root: com.google.firebase.firestore.DocumentReference? = null
+        var rootExists = false
         return try {
             requireLandlordUid(landlordId)
-            root = landlordDoc(landlordId)
-            val rootSnap = root.get().await()
-            val rootExists = rootSnap.exists()
+            val rootSnap = gateway.getDoc(landlordId, null, landlordId)
+            rootExists = rootSnap.exists
             if (rootExists) {
-                root.update(
+                gateway.updateDoc(
+                    landlordId,
+                    null,
+                    landlordId,
                     mapOf(
                         "accountStatus" to "CLEARING",
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                )
             }
 
             val businessCollections = listOf(
@@ -1801,43 +1971,49 @@ class FirestoreSyncService(
             )
 
             for (collectionName in businessCollections) {
-                val snaps = root.collection(collectionName).get().await()
-                if (snaps.isEmpty) continue
-                for (chunk in snaps.documents.chunked(400)) {
-                    val batch = db.batch()
-                    chunk.forEach { doc -> batch.delete(doc.reference) }
-                    batch.commit().await()
-                }
+                gateway.deleteCollectionBatch(landlordId, collectionName)
             }
 
-            storageService?.deleteAllLandlordBusinessFiles(landlordId)
             if (rootExists) {
-                root.update(
+                gateway.updateDoc(
+                    landlordId,
+                    null,
+                    landlordId,
                     mapOf(
                         "accountStatus" to "ACTIVE",
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                )
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
-            runCatching {
-                root?.update(
-                    mapOf(
-                        "accountStatus" to "ACTIVE",
-                        "updatedAt" to FieldValue.serverTimestamp()
+            if (rootExists) {
+                runCatching {
+                    gateway.updateDoc(
+                        landlordId,
+                        null,
+                        landlordId,
+                        mapOf(
+                            "accountStatus" to "ACTIVE",
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
-                )?.await()
+                }
             }
             throw e
         } catch (e: Exception) {
-            runCatching {
-                root?.update(
-                    mapOf(
-                        "accountStatus" to "ACTIVE",
-                        "updatedAt" to FieldValue.serverTimestamp()
+            if (rootExists) {
+                runCatching {
+                    gateway.updateDoc(
+                        landlordId,
+                        null,
+                        landlordId,
+                        mapOf(
+                            "accountStatus" to "ACTIVE",
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
-                )?.await()
+                }
             }
             handleFirestoreError(e, OperationType.DELETE, "landlords/$landlordId")
             Result.failure(e)

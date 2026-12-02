@@ -135,35 +135,56 @@ object DateUtils {
         return cal.get(Calendar.YEAR)
     }
 
-    fun formatDisplayDate(isoDate: String?): String {
+    private fun String.normalizeAsciiDigits(): String {
+        val sb = StringBuilder(length)
+        for (ch in this) {
+            if (ch in '\u0966'..'\u096F') {
+                sb.append(('0'.code + (ch.code - '\u0966'.code)).toChar())
+            } else {
+                sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
+
+    fun formatDisplayDate(
+        isoDate: String?,
+        locale: Locale = AppLocaleState.currentDateLocale
+    ): String {
         if (isoDate.isNullOrBlank()) return "—"
         return try {
             val inFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-            val outFmt = SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH)
+            val outFmt = SimpleDateFormat("dd MMM yyyy", locale)
             val parsed = inFmt.parse(isoDate.take(10))
-            if (parsed != null) outFmt.format(parsed) else isoDate
+            if (parsed != null) outFmt.format(parsed).normalizeAsciiDigits() else isoDate
         } catch (_: Exception) {
             isoDate
         }
     }
 
-    fun formatMonthLabel(yearMonth: String): String {
+    fun formatMonthLabel(
+        yearMonth: String,
+        locale: Locale = AppLocaleState.currentDateLocale
+    ): String {
         return try {
             val inFmt = SimpleDateFormat("yyyy-MM", Locale.US)
-            val outFmt = SimpleDateFormat("MMM yyyy", Locale.ENGLISH)
+            val outFmt = SimpleDateFormat("MMM yyyy", locale)
             val parsed = inFmt.parse(yearMonth.take(7))
-            if (parsed != null) outFmt.format(parsed) else yearMonth
+            if (parsed != null) outFmt.format(parsed).normalizeAsciiDigits() else yearMonth
         } catch (_: Exception) {
             yearMonth
         }
     }
 
-    fun formatFullMonthLabel(yearMonth: String): String {
+    fun formatFullMonthLabel(
+        yearMonth: String,
+        locale: Locale = AppLocaleState.currentDateLocale
+    ): String {
         return try {
             val inFmt = SimpleDateFormat("yyyy-MM", Locale.US)
-            val outFmt = SimpleDateFormat("MMMM yyyy", Locale.ENGLISH)
+            val outFmt = SimpleDateFormat("MMMM yyyy", locale)
             val parsed = inFmt.parse(yearMonth.take(7))
-            if (parsed != null) outFmt.format(parsed) else yearMonth
+            if (parsed != null) outFmt.format(parsed).normalizeAsciiDigits() else yearMonth
         } catch (_: Exception) {
             yearMonth
         }
@@ -193,20 +214,29 @@ object DateUtils {
         return String.format(Locale.US, "%.1f%%", safe)
     }
 
-    fun formatEpochToDisplay(epochMs: Long): String {
+    fun formatEpochToDisplay(
+        epochMs: Long,
+        locale: Locale = AppLocaleState.currentDateLocale
+    ): String {
         if (epochMs <= 0L) return "Never"
-        val sdf = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH).apply { timeZone = indiaTz }
-        return sdf.format(Date(epochMs))
+        val sdf = SimpleDateFormat("dd MMM yyyy, hh:mm a", locale).apply { timeZone = indiaTz }
+        return sdf.format(Date(epochMs)).normalizeAsciiDigits()
     }
 
-    fun formatEpochTimeOnly(epochMs: Long): String {
-        val sdf = SimpleDateFormat("hh:mm a", Locale.ENGLISH).apply { timeZone = indiaTz }
-        return sdf.format(Date(epochMs))
+    fun formatEpochTimeOnly(
+        epochMs: Long,
+        locale: Locale = AppLocaleState.currentDateLocale
+    ): String {
+        val sdf = SimpleDateFormat("hh:mm a", locale).apply { timeZone = indiaTz }
+        return sdf.format(Date(epochMs)).normalizeAsciiDigits()
     }
 
-    fun formatEpochShortDateTime(epochMs: Long): String {
-        val sdf = SimpleDateFormat("dd MMM, hh:mm a", Locale.ENGLISH).apply { timeZone = indiaTz }
-        return sdf.format(Date(epochMs))
+    fun formatEpochShortDateTime(
+        epochMs: Long,
+        locale: Locale = AppLocaleState.currentDateLocale
+    ): String {
+        val sdf = SimpleDateFormat("dd MMM, hh:mm a", locale).apply { timeZone = indiaTz }
+        return sdf.format(Date(epochMs)).normalizeAsciiDigits()
     }
 
     enum class NotificationDayBucket { TODAY, YESTERDAY, EARLIER }
@@ -324,18 +354,22 @@ object DateUtils {
      * - "15 Jul – 15 Aug 2026" (same year)
      * - "15 Dec 2026 – 15 Jan 2027" (cross-year)
      */
-    fun formatBillingPeriodLabel(startIso: String, endAnniversaryIso: String): String {
+    fun formatBillingPeriodLabel(
+        startIso: String,
+        endAnniversaryIso: String,
+        locale: Locale = AppLocaleState.currentDateLocale
+    ): String {
         return try {
             val inFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-            val dayMonFmt = SimpleDateFormat("d MMM", Locale.ENGLISH)
-            val fullFmt = SimpleDateFormat("d MMM yyyy", Locale.ENGLISH)
+            val dayMonFmt = SimpleDateFormat("d MMM", locale)
+            val fullFmt = SimpleDateFormat("d MMM yyyy", locale)
             val startDate = inFmt.parse(startIso.take(10))
             val endDate = inFmt.parse(endAnniversaryIso.take(10))
             if (startDate != null && endDate != null) {
                 if (startIso.take(4) == endAnniversaryIso.take(4)) {
-                    "${dayMonFmt.format(startDate)} – ${fullFmt.format(endDate)}"
+                    "${dayMonFmt.format(startDate)} – ${fullFmt.format(endDate)}".normalizeAsciiDigits()
                 } else {
-                    "${fullFmt.format(startDate)} – ${fullFmt.format(endDate)}"
+                    "${fullFmt.format(startDate)} – ${fullFmt.format(endDate)}".normalizeAsciiDigits()
                 }
             } else {
                 "$startIso – $endAnniversaryIso"
@@ -349,9 +383,13 @@ object DateUtils {
      * Given stored [billingPeriodStart] and [billingPeriodEnd] (which is endAnniversary - 1 day),
      * returns the display label "15 Jul – 15 Aug 2026".
      */
-    fun formatStoredBillPeriodLabel(billingPeriodStart: String, billingPeriodEnd: String): String {
+    fun formatStoredBillPeriodLabel(
+        billingPeriodStart: String,
+        billingPeriodEnd: String,
+        locale: Locale = AppLocaleState.currentDateLocale
+    ): String {
         val endAnniversary = addDays(billingPeriodEnd, 1)
-        return formatBillingPeriodLabel(billingPeriodStart, endAnniversary)
+        return formatBillingPeriodLabel(billingPeriodStart, endAnniversary, locale)
     }
 
     /**

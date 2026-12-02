@@ -27,10 +27,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import com.thecorporatedeveloper.rentbillbook.ads.AdsterraOffersSection
-import com.thecorporatedeveloper.rentbillbook.ads.AdsterraPlacementIds
-import com.thecorporatedeveloper.rentbillbook.ads.InMobiAdConfig
-import com.thecorporatedeveloper.rentbillbook.ads.InMobiNativeAd
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbErrorState
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.ShimmerListScreen
 import androidx.compose.material.icons.Icons
@@ -293,17 +289,6 @@ fun PropertyListScreen(
                         }
                     }
                 }
-            }
-
-            item(key = "ad_native_properties") {
-                InMobiNativeAd(
-                    placementId = InMobiAdConfig.NATIVE_PLACEMENT_ID,
-                    screenTag = "properties"
-                )
-            }
-
-            item(key = "ad_offers_properties") {
-                AdsterraOffersSection(placementId = AdsterraPlacementIds.PROPERTIES_OFFERS)
             }
         }
             }

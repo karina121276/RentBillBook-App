@@ -380,13 +380,24 @@ service cloud.firestore {
       return data.landlordId == landlordId &&
              isValidReqString(data, 'title', 1, 140) &&
              isValidReqString(data, 'message', 1, 500) &&
-             data.notificationType in ['PAYMENT_RECEIVED', 'BILL_GENERATED', 'METER_READING', 'NEW_TENANT', 'DEPOSIT_RECEIVED', 'BACKUP_SYNC', 'READING_REMINDER', 'BILL_REMINDER'] &&
+             data.notificationType in ['PAYMENT_RECEIVED', 'READING_REMINDER', 'BILL_REMINDER', 'PENDING_PAYMENT_REMINDER'] &&
              isValidOptString(data, 'relatedEntityId', 128) &&
+             isValidOptString(data, 'relatedEntityType', 60) &&
+             isValidOptString(data, 'propertyId', 128) &&
+             isValidOptString(data, 'unitId', 128) &&
+             isValidOptString(data, 'tenantId', 128) &&
+             isValidOptString(data, 'tenancyId', 128) &&
+             isValidOptString(data, 'billId', 128) &&
+             isValidOptString(data, 'paymentId', 128) &&
+             isValidOptString(data, 'billingPeriod', 40) &&
              data.read is bool &&
+             (!('resolved' in data) || data.resolved is bool) &&
              isValidTimestamp(data.createdAt) &&
              data.keys().hasOnly([
                'landlordId', 'title', 'message', 'notificationType',
-               'relatedEntityId', 'read', 'createdAt'
+               'relatedEntityId', 'relatedEntityType', 'propertyId', 'unitId',
+               'tenantId', 'tenancyId', 'billId', 'paymentId', 'billingPeriod',
+               'read', 'resolved', 'createdAt'
              ]);
     }
 
@@ -688,7 +699,7 @@ service cloud.firestore {
         allow update: if isOwner(landlordId) && isValidId(notificationId) && isValidNotification(incoming(), landlordId) &&
                          incoming().landlordId == existing().landlordId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['read', 'resolved', 'message']);
         allow delete: if isOwner(landlordId) && isValidId(notificationId);
       }
 

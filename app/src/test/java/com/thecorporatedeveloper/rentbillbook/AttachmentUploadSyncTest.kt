@@ -10,15 +10,14 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.thecorporatedeveloper.rentbillbook.core.common.AttachmentStorageManager
 import com.thecorporatedeveloper.rentbillbook.core.database.RentBillBookDatabase
-import com.thecorporatedeveloper.rentbillbook.core.firebase.AttachmentUploadProgress
-import com.thecorporatedeveloper.rentbillbook.core.firebase.CloudStorageTransport
-import com.thecorporatedeveloper.rentbillbook.core.firebase.FirebaseStorageService
 import com.thecorporatedeveloper.rentbillbook.core.firebase.FirestoreSyncService
 import com.thecorporatedeveloper.rentbillbook.core.pdf.PdfExportService
 import com.thecorporatedeveloper.rentbillbook.core.reminder.MonthlyReminderScheduler
 import com.thecorporatedeveloper.rentbillbook.core.security.PinSecurityManager
 import com.thecorporatedeveloper.rentbillbook.data.repository.RentBillBookRepository
+import com.thecorporatedeveloper.rentbillbook.domain.model.SyncStateLabel
 import com.thecorporatedeveloper.rentbillbook.feature.main.RentBillBookViewModel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -34,77 +33,20 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.io.File
-import java.io.IOException
-import java.net.UnknownHostException
 
 /**
- * End-to-end JVM + Robolectric verification of RentBillBook's attachment storage, streaming upload,
- * landlord-isolated structured paths, failure diagnostics, Sync Now, offline/restart recovery,
- * WorkManager retry signaling, cloud download verification, and storage.rules security invariants.
+ * End-to-end JVM + Robolectric verification of RentBillBook's durable local-only attachment
+ * storage: streaming copy into app-private filesDir, readable previews/open URIs across source
+ * deletion, clean deletion, Firestore metadata queueing without Firebase Storage, and zero
+ * false sync-failed states.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class AttachmentUploadSyncTest {
 
-    private class StreamingFakeStorageTransport : CloudStorageTransport {
-        val objects = linkedMapOf<String, Pair<ByteArray, String>>()
-        val putFileCalls = mutableListOf<String>()
-        var simulatedError: Throwable? = null
-        var failRemainingCount: Int = 0
-
-        override suspend fun putBytes(cloudPath: String, bytes: ByteArray, mimeType: String) {
-            maybeThrow()
-            objects[cloudPath] = bytes.copyOf() to mimeType
-        }
-
-        override suspend fun putFile(
-            cloudPath: String,
-            file: File,
-            mimeType: String,
-            onProgress: (bytesTransferred: Long, totalBytes: Long) -> Unit
-        ) {
-            putFileCalls.add(cloudPath)
-            val total = file.length()
-            onProgress(0L, total)
-            maybeThrow()
-            val data = file.readBytes()
-            onProgress(total / 2L, total)
-            objects[cloudPath] = data to mimeType
-            onProgress(total, total)
-        }
-
-        override suspend fun verifyObjectSize(cloudPath: String): Long? =
-            objects[cloudPath]?.first?.size?.toLong()
-
-        override suspend fun getBytes(cloudPath: String, maxDownloadBytes: Long): ByteArray {
-            return objects[cloudPath]?.first?.copyOf()
-                ?: throw IOException("Remote object missing: $cloudPath")
-        }
-
-        override suspend fun deletePath(cloudPath: String) {
-            objects.remove(cloudPath)
-        }
-
-        override suspend fun listPaths(prefixPath: String): List<String> =
-            objects.keys.filter { it.startsWith(prefixPath) }
-
-        private fun maybeThrow() {
-            val err = simulatedError ?: return
-            if (failRemainingCount > 0) {
-                failRemainingCount--
-                throw err
-            }
-            if (failRemainingCount < 0) {
-                throw err
-            }
-        }
-    }
-
     private lateinit var context: Context
     private lateinit var db: RentBillBookDatabase
     private lateinit var securityManager: PinSecurityManager
-    private lateinit var transport: StreamingFakeStorageTransport
-    private lateinit var storageService: FirebaseStorageService
     private lateinit var syncService: FirestoreSyncService
     private lateinit var repository: RentBillBookRepository
     private lateinit var store: ViewModelStore
@@ -124,20 +66,13 @@ class AttachmentUploadSyncTest {
             .setTransactionExecutor { it.run() }
             .build()
         securityManager = PinSecurityManager(context)
-        transport = StreamingFakeStorageTransport()
-        storageService = FirebaseStorageService(
-            context = context,
-            transportOverride = transport,
-            authenticatedUidOverride = { uid }
-        )
         syncService = FirestoreSyncService(
             dbProvider = { throw IllegalStateException("Offline test Firestore") },
             localDb = db,
-            storageService = storageService,
             securityManager = securityManager,
             authenticatedUidOverride = { uid }
         )
-        repository = RentBillBookRepository(context, db, syncService, securityManager, storageService)
+        repository = RentBillBookRepository(context, db, syncService, securityManager)
         store = ViewModelStore()
         val factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -168,7 +103,7 @@ class AttachmentUploadSyncTest {
         AttachmentStorageManager.photosDir(context).deleteRecursively()
         AttachmentStorageManager.backupsDir(context).deleteRecursively()
         File(context.cacheDir, "attach_test_inputs").deleteRecursively()
-        context.getSharedPreferences("rbb_attachment_index", Context.MODE_PRIVATE).edit().clear().commit()
+        context.getSharedPreferences("rbb_attachment_local_index", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
     private fun sampleFile(name: String, bytes: ByteArray): File {
@@ -177,7 +112,7 @@ class AttachmentUploadSyncTest {
     }
 
     @Test
-    fun `all 6+ attachment types stream via putFile to structured landlord-isolated paths and download intact`() = runBlocking {
+    fun `all 7 attachment types persist durably in local app-private storage as LOCAL_ONLY and survive source deletion`() = runBlocking {
         val propBytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 1, 2, 3, 4, 5)
         val tenantPhotoBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 10, 20, 30)
         val idProofBytes = "%PDF-1.4\nAadhaarCardContent\n".toByteArray()
@@ -217,19 +152,6 @@ class AttachmentUploadSyncTest {
         val bill = repository.generateIndividualBill(uid, tenancy.tenancyId, "2026-10").getOrThrow()
         val (payment, _) = repository.recordPayment(uid, bill.billId, 500_000L, "UPI", "2026-10-05", "UTR999", null).getOrThrow()
 
-        // Delete original source files immediately after saving to prove durable local copies work
-        assertTrue(propSrc.delete())
-        assertTrue(tenantSrc.delete())
-
-        // Upload Property photo & Tenant photo via uploadEntityFile
-        val propCloudPath = storageService.uploadEntityFile(uid, "PROPERTY", prop.propertyId, prop.photoPath!!).getOrThrow()
-        val tenantCloudPath = storageService.uploadEntityFile(uid, "TENANT", tenant.tenantId, tenant.profilePhotoPath!!).getOrThrow()
-        assertTrue(propCloudPath.startsWith("landlords/$uid/properties/${prop.propertyId}/"))
-        assertTrue(tenantCloudPath.startsWith("landlords/$uid/tenants/${tenant.tenantId}/photos/"))
-        assertArrayEquals(propBytes, storageService.downloadCloudBytes(uid, propCloudPath).getOrThrow())
-        assertArrayEquals(tenantPhotoBytes, storageService.downloadCloudBytes(uid, tenantCloudPath).getOrThrow())
-
-        // Save remaining 4 document types (ID_PROOF, AGREEMENT, PAYMENT_PROOF, BILL_PDF) + meterDoc above
         val idDoc = repository.saveDocument(
             uid, "ID_PROOF", "aadhaar card (front).pdf", Uri.fromFile(idSrc).toString(),
             "application/pdf", idProofBytes.size.toLong(), tenantId = tenant.tenantId, tenancyId = tenancy.tenancyId
@@ -247,176 +169,96 @@ class AttachmentUploadSyncTest {
             "application/pdf", billPdfBytes.size.toLong(), propertyId = prop.propertyId, tenantId = tenant.tenantId, billId = bill.billId
         ).getOrThrow()
 
-        // Delete original external files after saveDocument copied them into app-private durable storage
+        // Delete all external source files immediately to confirm durable app-private local storage
+        assertTrue(propSrc.delete() && tenantSrc.delete())
         assertTrue(idSrc.delete() && agrSrc.delete() && meterSrc.delete() && paySrc.delete() && billSrc.delete())
 
-        // Every new document starts as PENDING_UPLOAD
-        assertEquals("PENDING_UPLOAD", idDoc.uploadStatus)
-        assertEquals("PENDING_UPLOAD", agrDoc.uploadStatus)
+        // Verify property & tenant photos remain intact locally
+        val localPropPhoto = AttachmentStorageManager.resolvePhotoModel(context, prop.photoPath, "property", prop.propertyId) as? File
+        val localTenantPhoto = AttachmentStorageManager.resolvePhotoModel(context, tenant.profilePhotoPath, "tenant", tenant.tenantId) as? File
+        assertNotNull(localPropPhoto)
+        assertNotNull(localTenantPhoto)
+        assertArrayEquals(propBytes, localPropPhoto!!.readBytes())
+        assertArrayEquals(tenantPhotoBytes, localTenantPhoto!!.readBytes())
 
-        // Batch Sync Now with progress tracking
-        val progressEvents = mutableListOf<AttachmentUploadProgress>()
-        val batch = repository.retryPendingDocumentUploadsDetailed(uid) { progress ->
-            progressEvents.add(progress)
-        }.getOrThrow()
-
-        assertEquals(5, batch.uploadedCount)
-        assertEquals(0, batch.failedCount)
-        assertTrue(batch.failures.isEmpty())
-        assertTrue("Expected real progress events during upload", progressEvents.isNotEmpty())
-        assertEquals(5, progressEvents.last().totalCount)
-        assertTrue(progressEvents.last().fraction > 0f)
-
-        val docsById = db.documentNotificationSyncDao().getDocuments(uid).associateBy { it.documentId }
-        val uId = docsById.getValue(idDoc.documentId)
-        val uAgr = docsById.getValue(agrDoc.documentId)
-        val uMeter = docsById.getValue(meterDoc.documentId)
-        val uPay = docsById.getValue(payDoc.documentId)
-        val uBill = docsById.getValue(billDoc.documentId)
-
-        // Verify structured landlord-isolated cloud paths
-        assertEquals("UPLOADED", uId.uploadStatus)
-        assertTrue(uId.storagePath.startsWith("landlords/$uid/tenants/${tenant.tenantId}/documents/"))
-        assertEquals("UPLOADED", uAgr.uploadStatus)
-        assertTrue(uAgr.storagePath.startsWith("landlords/$uid/tenancies/${tenancy.tenancyId}/agreements/"))
-        assertEquals("UPLOADED", uMeter.uploadStatus)
-        assertTrue(uMeter.storagePath.startsWith("landlords/$uid/readings/${tenancy.tenancyId}/"))
-        assertEquals("UPLOADED", uPay.uploadStatus)
-        assertTrue(uPay.storagePath.startsWith("landlords/$uid/payments/${payment.paymentId}/proofs/"))
-        assertEquals("UPLOADED", uBill.uploadStatus)
-        assertTrue(uBill.storagePath.startsWith("landlords/$uid/bills/${bill.billId}/"))
-
-        // Verify streaming putFile was used (not putBytes) and exact bytes exist & download intact
-        assertTrue(transport.putFileCalls.contains(uId.storagePath))
-        assertTrue(transport.putFileCalls.contains(uAgr.storagePath))
-        assertTrue(transport.putFileCalls.contains(uMeter.storagePath))
-        assertTrue(transport.putFileCalls.contains(uPay.storagePath))
-        assertTrue(transport.putFileCalls.contains(uBill.storagePath))
-
-        assertArrayEquals(idProofBytes, storageService.downloadCloudBytes(uid, uId.storagePath).getOrThrow())
-        assertArrayEquals(agreementBytes, storageService.downloadCloudBytes(uid, uAgr.storagePath).getOrThrow())
-        assertArrayEquals(meterBytes, storageService.downloadCloudBytes(uid, uMeter.storagePath).getOrThrow())
-        assertArrayEquals(paymentProofBytes, storageService.downloadCloudBytes(uid, uPay.storagePath).getOrThrow())
-        assertArrayEquals(billPdfBytes, storageService.downloadCloudBytes(uid, uBill.storagePath).getOrThrow())
+        // Every document is saved strictly as LOCAL_ONLY with readable local file & intact bytes
+        val expectedByDoc = listOf(
+            idDoc to idProofBytes,
+            agrDoc to agreementBytes,
+            meterDoc to meterBytes,
+            payDoc to paymentProofBytes,
+            billDoc to billPdfBytes
+        )
+        expectedByDoc.forEach { (doc, expectedBytes) ->
+            assertEquals("LOCAL_ONLY", doc.uploadStatus)
+            assertFalse(doc.storagePath.startsWith("landlords/"))
+            assertTrue(AttachmentStorageManager.hasReadableLocalFile(context, doc))
+            val localFile = AttachmentStorageManager.findReadableLocalFileForDocument(context, doc)
+            assertNotNull(localFile)
+            assertArrayEquals(expectedBytes, localFile!!.readBytes())
+            assertNotNull(AttachmentStorageManager.resolveOpenUri(context, doc))
+        }
     }
 
     @Test
-    fun `offline failure preserves local file, records exact error, signals WorkManager retry, and recovers without duplicate cloud objects`() = runBlocking {
-        val bytes = "%PDF-1.4\nOfflineTenantDoc\n".toByteArray()
-        val src = sampleFile("offline_id.pdf", bytes)
+    fun `deleting a document removes both Room metadata and local app-private file cleanly`() = runBlocking {
+        val bytes = "%PDF-1.4\nDeleteMe\n".toByteArray()
+        val src = sampleFile("delete_me.pdf", bytes)
         val tenant = repository.saveTenant(uid, null, "Ramesh Kale", "9123456789", "INDIVIDUAL", 1, null, null).getOrThrow()
 
         val doc = repository.saveDocument(
-            uid, "ID_PROOF", "offline_id.pdf", Uri.fromFile(src).toString(),
+            uid, "ID_PROOF", "delete_me.pdf", Uri.fromFile(src).toString(),
             "application/pdf", bytes.size.toLong(), tenantId = tenant.tenantId
         ).getOrThrow()
         assertTrue(src.delete())
 
-        // Simulate offline failure
-        transport.simulatedError = UnknownHostException("Unable to resolve host firebasestorage.googleapis.com")
-        transport.failRemainingCount = -1
+        val storedFile = AttachmentStorageManager.findReadableLocalFileForDocument(context, doc)
+        assertNotNull(storedFile)
+        assertTrue(storedFile!!.exists())
 
-        val failBatch = repository.retryPendingDocumentUploadsDetailed(uid).getOrThrow()
-        assertEquals(0, failBatch.uploadedCount)
-        assertEquals(1, failBatch.failedCount)
-        assertEquals(1, failBatch.failures.size)
-        assertTrue(failBatch.failures.first().errorMessage.contains("Network unavailable", ignoreCase = true))
+        repository.deleteDocument(uid, doc.documentId)
 
-        // Document marked FAILED, local file intact, real error persisted across restarts
-        val failedDoc = db.documentNotificationSyncDao().getDocuments(uid).first { it.documentId == doc.documentId }
-        assertEquals("FAILED", failedDoc.uploadStatus)
-        val localFile = AttachmentStorageManager.findReadableLocalFileForDocument(context, failedDoc)
-        assertNotNull(localFile)
-        assertArrayEquals(bytes, localFile!!.readBytes())
-        assertNotNull(AttachmentStorageManager.getDocumentUploadError(context, doc.documentId))
-
-        // SyncWorker / App Restart check detects pending failed work and requests Result.retry()
-        assertTrue(syncService.hasPendingOrFailedWork(uid))
-
-        // Network returns -> single-document retry succeeds and clears persisted error
-        transport.simulatedError = null
-        transport.failRemainingCount = 0
-
-        val singleRes = repository.retrySingleDocumentUpload(uid, doc.documentId).getOrThrow()
-        assertEquals(1, singleRes.uploadedCount)
-        assertEquals(0, singleRes.failedCount)
-
-        val syncedDoc = db.documentNotificationSyncDao().getDocuments(uid).first { it.documentId == doc.documentId }
-        assertEquals("UPLOADED", syncedDoc.uploadStatus)
-        assertTrue(syncedDoc.storagePath.startsWith("landlords/$uid/tenants/${tenant.tenantId}/documents/"))
-        assertNull(AttachmentStorageManager.getDocumentUploadError(context, doc.documentId))
-
-        // Re-running upload on the exact same doc overwrites the exact same idempotent path (no duplicates!)
-        val objectCountBefore = transport.objects.size
-        val secondUploadPath = storageService.uploadLocalDocument(syncedDoc).getOrThrow()
-        assertEquals(syncedDoc.storagePath, secondUploadPath)
-        assertEquals(objectCountBefore, transport.objects.size)
+        assertTrue(db.documentNotificationSyncDao().getDocuments(uid).none { it.documentId == doc.documentId })
+        assertFalse(storedFile.exists())
+        assertNull(AttachmentStorageManager.findReadableLocalFileForDocument(context, doc))
     }
 
     @Test
-    fun `Sync Now ViewModel reports exact error message on failure and exact success count on recovery`() {
-        val bytes = "PAYMENT_SCREENSHOT_BYTES".toByteArray()
-        val src = sampleFile("screenshot.png", bytes)
+    fun `LOCAL_ONLY documents do not trigger SYNC_FAILED or pending cloud work when Firestore queue is clean`() = runBlocking {
+        val bytes = "LOCAL_ONLY_RECEIPT_PROOF".toByteArray()
+        val src = sampleFile("proof.png", bytes)
+        repository.saveDocument(
+            uid, "PAYMENT_PROOF", "proof.png", Uri.fromFile(src).toString(),
+            "image/png", bytes.size.toLong()
+        ).getOrThrow()
 
-        runBlocking {
-            repository.saveDocument(
-                uid, "ID_PROOF", "screenshot.png", Uri.fromFile(src).toString(),
-                "image/png", bytes.size.toLong(), tenantId = "tenant_ui_1"
-            ).getOrThrow()
+        // Mark Firestore sync queue entries synced (simulating successful Firestore metadata sync)
+        val dao = db.documentNotificationSyncDao()
+        dao.getPendingSyncItems(uid).forEach { q ->
+            dao.updateSyncItemStatus(q.operationId, "SYNCED", q.retryCount, null)
         }
 
-        // Simulate Storage rules / bucket error
-        transport.simulatedError = IllegalStateException("Permission denied by Firebase Storage security rules (HTTP 403).")
-        transport.failRemainingCount = -1
+        assertFalse("LOCAL_ONLY attachments must not block SyncWorker", syncService.hasPendingOrFailedWork(uid))
 
-        var firstResult: Result<Pair<Int, Int>>? = null
-        viewModel.retryPendingCloudUploads { res -> firstResult = res }
-        val deadline1 = System.currentTimeMillis() + 5_000L
-        while (firstResult == null && System.currentTimeMillis() < deadline1) {
-            Shadows.shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(25L)
-        }
-
-        assertEquals(0 to 1, firstResult?.getOrNull())
-        val firstMessage = viewModel.snackbarMessage.value.orEmpty()
-        assertTrue("Expected failure message with real error, got: $firstMessage", firstMessage.contains("Uploaded 0 attachments"))
-        assertTrue("Expected exact error text in Sync Now message, got: $firstMessage", firstMessage.contains("HTTP 403"))
-        assertTrue(viewModel.attachmentErrors.value.isNotEmpty())
-
-        // Fix backend condition & tap Sync Now again
-        transport.simulatedError = null
-        transport.failRemainingCount = 0
-        var secondResult: Result<Pair<Int, Int>>? = null
-        viewModel.retryPendingCloudUploads { res -> secondResult = res }
-        val deadline2 = System.currentTimeMillis() + 5_000L
-        while (secondResult == null && System.currentTimeMillis() < deadline2) {
-            Shadows.shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(25L)
-        }
-
-        assertEquals(1 to 0, secondResult?.getOrNull())
-        val secondMessage = viewModel.snackbarMessage.value.orEmpty()
-        assertEquals("Uploaded 1 attachment successfully.", secondMessage)
-        assertTrue(viewModel.attachmentErrors.value.isEmpty())
+        val state = viewModel.uiState.first { it.documents.isNotEmpty() && !it.isInitialLoading }
+        assertEquals(SyncStateLabel.SYNCED, state.syncSummary.state)
+        assertEquals(0, state.syncSummary.pendingCount)
+        assertEquals(0, state.syncSummary.failedCount)
+        assertNull(state.syncSummary.lastError)
     }
 
     @Test
-    fun `storage rules enforce landlord isolation, structured entity paths, size limits, and default deny`() {
+    fun `Firebase Storage files and rules are completely removed from project`() {
         val projectRoot = generateSequence(File(System.getProperty("user.dir") ?: ".")) { it.parentFile }
-            .firstOrNull { File(it, "storage.rules").exists() }
-        assertNotNull("storage.rules must exist at repository root", projectRoot)
-        val rulesText = File(projectRoot!!, "storage.rules").readText()
-
-        assertTrue(rulesText.contains("request.auth != null && request.auth.uid == landlordId"))
-        assertTrue(rulesText.contains("match /landlords/{landlordId}/properties/{propertyId}/{fileName}"))
-        assertTrue(rulesText.contains("match /landlords/{landlordId}/tenants/{tenantId}/documents/{fileName}"))
-        assertTrue(rulesText.contains("match /landlords/{landlordId}/tenants/{tenantId}/photos/{fileName}"))
-        assertTrue(rulesText.contains("match /landlords/{landlordId}/tenancies/{tenancyId}/agreements/{fileName}"))
-        assertTrue(rulesText.contains("match /landlords/{landlordId}/readings/{readingScopeId}/{fileName}"))
-        assertTrue(rulesText.contains("match /landlords/{landlordId}/payments/{paymentId}/proofs/{fileName}"))
-        assertTrue(rulesText.contains("match /landlords/{landlordId}/bills/{billId}/{fileName}"))
-        assertTrue(rulesText.contains("match /landlords/{landlordId}/receipts/{receiptId}/{fileName}"))
-        assertTrue(rulesText.contains("allow read, write: if false;"))
-        assertFalse("storage.rules must never allow unauthenticated public access", rulesText.contains("if true"))
+            .firstOrNull { File(it, "settings.gradle.kts").exists() }
+        assertNotNull(projectRoot)
+        assertFalse("storage.rules must be removed", File(projectRoot!!, "storage.rules").exists())
+        assertFalse(
+            "FirebaseStorageService.kt must be removed",
+            File(projectRoot, "app/src/main/java/com/thecorporatedeveloper/rentbillbook/core/firebase/FirebaseStorageService.kt").exists()
+        )
+        val firebaseJson = File(projectRoot, "firebase.json").readText()
+        assertFalse("firebase.json must not declare storage rules", firebaseJson.contains("\"storage\""))
+        assertTrue("firebase.json must preserve firestore rules", firebaseJson.contains("\"firestore\""))
     }
 }

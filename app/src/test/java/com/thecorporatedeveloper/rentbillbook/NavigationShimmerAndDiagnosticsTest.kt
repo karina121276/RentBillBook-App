@@ -19,12 +19,6 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import com.thecorporatedeveloper.rentbillbook.ads.AdDiagnosticEventType
-import com.thecorporatedeveloper.rentbillbook.ads.AdDiagnosticsScreen
-import com.thecorporatedeveloper.rentbillbook.ads.AdFormatType
-import com.thecorporatedeveloper.rentbillbook.ads.AdPlacementTracker
-import com.thecorporatedeveloper.rentbillbook.ads.InMobiAdConfig
-import com.thecorporatedeveloper.rentbillbook.ads.InMobiManager
 import com.thecorporatedeveloper.rentbillbook.core.database.RentBillBookDatabase
 import com.thecorporatedeveloper.rentbillbook.core.firebase.FirestoreSyncService
 import com.thecorporatedeveloper.rentbillbook.core.pdf.PdfExportService
@@ -38,9 +32,9 @@ import com.thecorporatedeveloper.rentbillbook.feature.dashboard.DashboardScreen
 import com.thecorporatedeveloper.rentbillbook.feature.main.RentBillBookUiState
 import com.thecorporatedeveloper.rentbillbook.feature.main.RentBillBookViewModel
 import com.thecorporatedeveloper.rentbillbook.feature.navigation.RentBillBookNavHost
+import com.thecorporatedeveloper.rentbillbook.feature.notifications.NotificationsScreen
 import com.thecorporatedeveloper.rentbillbook.feature.payments.PaymentHistoryScreen
 import com.thecorporatedeveloper.rentbillbook.feature.properties.PropertyListScreen
-import com.thecorporatedeveloper.rentbillbook.feature.reports.NotificationsScreen
 import com.thecorporatedeveloper.rentbillbook.feature.reports.ReportsOverviewScreen
 import com.thecorporatedeveloper.rentbillbook.feature.settings.AboutRentBillBookScreen
 import com.thecorporatedeveloper.rentbillbook.feature.tenants.TenantDetailsScreen
@@ -82,8 +76,6 @@ class NavigationShimmerAndDiagnosticsTest {
         MonthlyReminderScheduler.testWorkEnqueueHook = { _, _, _ -> }
         BiometricAuthHelper.testAvailabilityOverride = null
         BiometricAuthHelper.testAuthHandlerOverride = null
-        AdPlacementTracker.clearForTesting()
-        InMobiManager.resetForTesting()
 
         app = ApplicationProvider.getApplicationContext()
         context = app
@@ -121,8 +113,6 @@ class NavigationShimmerAndDiagnosticsTest {
 
     @After
     fun tearDown() {
-        AdPlacementTracker.clearForTesting()
-        InMobiManager.resetForTesting()
         MonthlyReminderScheduler.testWorkEnqueueHook = null
         store.clear()
         db.close()
@@ -267,77 +257,17 @@ class NavigationShimmerAndDiagnosticsTest {
     }
 
     @Test
-    fun `diagnostic tracker distinguishes NO_FILL vs FAILED and AdDiagnosticsScreen displays sanitized telemetry`() {
-        AdPlacementTracker.recordInitEvent(
-            eventType = AdDiagnosticEventType.INMOBI_INIT_STARTED,
-            status = "Initializing",
-            message = "Starting SDK"
-        )
-        AdPlacementTracker.recordInMobiRequestStarted(
-            format = AdFormatType.BANNER,
-            placementId = InMobiAdConfig.BANNER_PLACEMENT_ID,
-            screenTag = "bills"
-        )
-        AdPlacementTracker.recordInMobiOutcome(
-            format = AdFormatType.BANNER,
-            placementId = InMobiAdConfig.BANNER_PLACEMENT_ID,
-            screenTag = "bills",
-            succeeded = false,
-            isNoFill = true,
-            errorCode = "NO_FILL",
-            detail = "NO_FILL: No ad returned"
-        )
-        AdPlacementTracker.recordInMobiRequestStarted(
-            format = AdFormatType.NATIVE,
-            placementId = InMobiAdConfig.NATIVE_PLACEMENT_ID,
-            screenTag = "home"
-        )
-        AdPlacementTracker.recordInMobiOutcome(
-            format = AdFormatType.NATIVE,
-            placementId = InMobiAdConfig.NATIVE_PLACEMENT_ID,
-            screenTag = "home",
-            succeeded = false,
-            isNoFill = false,
-            errorCode = "NETWORK_UNREACHABLE",
-            detail = "NETWORK_UNREACHABLE: Offline"
-        )
-
-        val logs = AdPlacementTracker.diagnosticLogs.value
-        assertEquals(5, logs.size)
-        assertEquals(AdDiagnosticEventType.BANNER_NO_FILL, logs[2].eventType)
-        assertEquals(AdDiagnosticEventType.NATIVE_FAILED, logs[4].eventType)
-        assertEquals("NO_FILL", AdPlacementTracker.lastBannerSnapshot.value.status)
-        assertEquals("FAILED", AdPlacementTracker.lastNativeSnapshot.value.status)
-
-        // Render hidden AdDiagnosticsScreen & verify 7-tap gesture from AboutRentBillBookScreen
-        var diagnosticsOpened = false
-        var showDiagnostics by mutableStateOf(false)
+    fun `AboutRentBillBookScreen renders cleanly without any ad diagnostics or ad UI`() {
         composeRule.setContent {
             RentBillBookTheme {
-                if (!showDiagnostics) {
-                    AboutRentBillBookScreen(
-                        onBack = {},
-                        onOpenAdDiagnostics = { diagnosticsOpened = true }
-                    )
-                } else {
-                    AdDiagnosticsScreen(onBack = {})
-                }
+                AboutRentBillBookScreen(onBack = {})
             }
         }
         composeRule.waitForIdle()
-        repeat(7) {
-            composeRule.onNodeWithTag("about_version_badge").performClick()
-        }
-        assertTrue(diagnosticsOpened)
-
-        showDiagnostics = true
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("screen_ad_diagnostics").assertIsDisplayed()
-        assertTrue(composeRule.onAllNodesWithText(InMobiAdConfig.ACCOUNT_ID).fetchSemanticsNodes().isNotEmpty())
-        assertTrue(composeRule.onAllNodesWithText(InMobiAdConfig.BANNER_PLACEMENT_ID.toString()).fetchSemanticsNodes().isNotEmpty())
-        assertTrue(composeRule.onAllNodesWithText(InMobiAdConfig.NATIVE_PLACEMENT_ID.toString()).fetchSemanticsNodes().isNotEmpty())
-        composeRule.onNodeWithTag("diag_test_banner_btn").assertIsDisplayed()
-        composeRule.onNodeWithTag("diag_test_native_btn").assertIsDisplayed()
-        composeRule.onNodeWithTag("diag_test_smartlink_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("screen_about_rentbillbook").assertIsDisplayed()
+        composeRule.onNodeWithTag("about_version_badge").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("about_debug_ad_diagnostics_btn").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithText("Sponsored Offers").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithText("Explore Offers").fetchSemanticsNodes().size)
     }
 }

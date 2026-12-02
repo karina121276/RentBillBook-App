@@ -55,7 +55,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.thecorporatedeveloper.rentbillbook.R
 import com.thecorporatedeveloper.rentbillbook.core.common.DateUtils
+import com.thecorporatedeveloper.rentbillbook.core.common.LocalAppLocale
 import com.thecorporatedeveloper.rentbillbook.core.common.MoneyFormatter
+import com.thecorporatedeveloper.rentbillbook.core.common.localizedAuditAction
+import com.thecorporatedeveloper.rentbillbook.core.common.localizedLabel
+import com.thecorporatedeveloper.rentbillbook.core.common.localizedPaymentDisplayStatus
 import com.thecorporatedeveloper.rentbillbook.core.database.AuditLogEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.BillEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.BillLineItemEntity
@@ -63,6 +67,7 @@ import com.thecorporatedeveloper.rentbillbook.core.database.PaymentEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.ReceiptEntity
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.BillDetailsHeroArtwork
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.StatusPill
+import com.thecorporatedeveloper.rentbillbook.domain.model.PaymentMethod
 import com.thecorporatedeveloper.rentbillbook.feature.tenants.TenantDetailsFilters
 import com.thecorporatedeveloper.rentbillbook.ui.theme.BorderSubtle
 import com.thecorporatedeveloper.rentbillbook.ui.theme.BrandBlue
@@ -111,16 +116,59 @@ internal fun formatBillElectricityLabel(
     return "Electricity"
 }
 
+@Composable
+internal fun localizedBillElectricityLabel(
+    bill: BillEntity,
+    lineItems: List<BillLineItemEntity>
+): String {
+    val elecItem = lineItems.firstOrNull { it.itemType == "ELECTRICITY" }
+    if (elecItem != null) {
+        if (elecItem.quantity > 0L && elecItem.unitRatePaise > 0L) {
+            return stringResource(
+                R.string.format_bill_electricity_calc,
+                elecItem.quantity,
+                MoneyFormatter.formatRupees(elecItem.unitRatePaise)
+            )
+        }
+        if (elecItem.description.equals("Electricity", ignoreCase = true) ||
+            elecItem.description.equals("Electricity Charges", ignoreCase = true)
+        ) {
+            return stringResource(R.string.label_bill_electricity)
+        }
+        return elecItem.description
+    }
+    val snap = bill.calculationSnapshot
+    if (!snap.isNullOrBlank()) {
+        val parsedPair = runCatching {
+            val json = JSONObject(snap)
+            val units = json.optLong("unitsConsumed", -1L)
+            val rate = json.optLong("electricityRatePaise", -1L)
+            if (units > 0L && rate > 0L) units to rate else null
+        }.getOrNull()
+        if (parsedPair != null) {
+            return stringResource(
+                R.string.format_bill_electricity_calc,
+                parsedPair.first,
+                MoneyFormatter.formatRupees(parsedPair.second)
+            )
+        }
+    }
+    return stringResource(R.string.label_bill_electricity)
+}
+
 /**
  * Extracts concise human-readable details from an AuditLogEntity JSON payload (without raw JSON noise).
  */
-internal fun formatAuditLogDetail(log: AuditLogEntity): String? {
+internal fun formatAuditLogDetail(
+    log: AuditLogEntity,
+    reasonFormatter: (String) -> String = { "Reason: $it" }
+): String? {
     val newJson = log.newValues?.takeIf { it.isNotBlank() }?.let { runCatching { JSONObject(it) }.getOrNull() }
     val prevJson = log.previousValues?.takeIf { it.isNotBlank() }?.let { runCatching { JSONObject(it) }.getOrNull() }
 
     val parts = mutableListOf<String>()
     newJson?.optString("reason")?.takeIf { it.isNotBlank() }?.let {
-        parts.add("Reason: $it")
+        parts.add(reasonFormatter(it))
     }
     val prevTotal = prevJson?.optLong("totalPayablePaise", -1L) ?: -1L
     val newTotal = newJson?.optLong("totalPayablePaise", -1L) ?: -1L
@@ -162,7 +210,7 @@ internal fun BillDetailsHeroHeader(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
+                    contentDescription = stringResource(R.string.cd_back),
                     tint = NavyPrimary
                 )
             }
@@ -184,7 +232,7 @@ internal fun BillDetailsHeroHeader(
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Edit,
-                        contentDescription = "Edit unpaid bill",
+                        contentDescription = stringResource(R.string.cd_edit_unpaid_bill),
                         tint = NavyPrimary
                     )
                 }
@@ -209,7 +257,7 @@ internal fun BillDetailsHeroHeader(
             ) {
                 Icon(
                     imageVector = Icons.Filled.Share,
-                    contentDescription = "Share bill",
+                    contentDescription = stringResource(R.string.cd_share_bill),
                     tint = NavyPrimary
                 )
             }
@@ -242,6 +290,7 @@ internal fun BillInformationCard(
     bill: BillEntity,
     modifier: Modifier = Modifier
 ) {
+    val appLocale = LocalAppLocale.current
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -302,19 +351,23 @@ internal fun BillInformationCard(
             ) {
                 BillMetaColumn(
                     icon = Icons.Filled.CalendarMonth,
-                    label = stringResource(R.string.label_billing_period),
-                    value = DateUtils.formatStoredBillPeriodLabel(bill.billingPeriodStart, bill.billingPeriodEnd),
+                    label = stringResource(R.string.label_billing_period_plain),
+                    value = DateUtils.formatStoredBillPeriodLabel(
+                        bill.billingPeriodStart,
+                        bill.billingPeriodEnd,
+                        locale = appLocale
+                    ),
                     modifier = Modifier.weight(1.25f)
                 )
                 BillMetaColumn(
                     icon = Icons.Filled.CalendarMonth,
-                    label = "Bill Date",
-                    value = DateUtils.formatDisplayDate(bill.billDate),
+                    label = stringResource(R.string.label_bill_date),
+                    value = DateUtils.formatDisplayDate(bill.billDate, locale = appLocale),
                     modifier = Modifier.weight(0.95f)
                 )
                 BillMetaColumn(
                     icon = Icons.Filled.Description,
-                    label = "Bill No.",
+                    label = stringResource(R.string.label_bill_no),
                     value = bill.billNumber,
                     modifier = Modifier.weight(1.1f)
                 )
@@ -343,7 +396,7 @@ private fun BillMetaColumn(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 color = TextSecondary,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -362,9 +415,24 @@ private fun BillMetaColumn(
 @Composable
 internal fun BillStatusBadgeWithIcon(status: String) {
     val (label, bg, fg, icon) = when (status) {
-        "PAID" -> Quad(stringResource(R.string.status_paid), SoftGreenSurface, StatusGreen, Icons.Filled.CheckCircle)
-        "PARTIALLY_PAID" -> Quad(stringResource(R.string.status_partial), SoftOrangeSurface, StatusOrange, Icons.Filled.Schedule)
-        else -> Quad(stringResource(R.string.status_not_paid), SoftRedSurface, StatusRed, Icons.Filled.Cancel)
+        "PAID" -> Quad(
+            stringResource(R.string.bill_status_payment_complete),
+            SoftGreenSurface,
+            StatusGreen,
+            Icons.Filled.CheckCircle
+        )
+        "PARTIALLY_PAID" -> Quad(
+            stringResource(R.string.status_partial),
+            SoftOrangeSurface,
+            StatusOrange,
+            Icons.Filled.Schedule
+        )
+        else -> Quad(
+            stringResource(R.string.bill_status_unpaid),
+            SoftRedSurface,
+            StatusRed,
+            Icons.Filled.Cancel
+        )
     }
     Surface(
         shape = RoundedCornerShape(50),
@@ -410,7 +478,7 @@ internal fun BillSummaryCard(
     lineItems: List<BillLineItemEntity>,
     modifier: Modifier = Modifier
 ) {
-    val electricityLabel = formatBillElectricityLabel(bill, lineItems)
+    val electricityLabel = localizedBillElectricityLabel(bill, lineItems)
 
     Surface(
         modifier = modifier
@@ -431,14 +499,18 @@ internal fun BillSummaryCard(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "Bill Summary",
+                    text = stringResource(R.string.label_bill_summary),
                     style = MaterialTheme.typography.titleMedium,
                     color = NavyPrimary,
                     fontWeight = FontWeight.Bold
                 )
                 if (bill.correctionVersion > 1) {
                     Spacer(Modifier.weight(1f))
-                    StatusPill("Rev v${bill.correctionVersion}", SoftOrangeSurface, StatusOrange)
+                    StatusPill(
+                        stringResource(R.string.label_bill_revision, bill.correctionVersion),
+                        SoftOrangeSurface,
+                        StatusOrange
+                    )
                 }
             }
 
@@ -449,7 +521,7 @@ internal fun BillSummaryCard(
             BillIconValueRow(
                 icon = Icons.Filled.CurrencyRupee,
                 iconTint = BrandBlue,
-                label = "Monthly Rent",
+                label = stringResource(R.string.label_monthly_rent),
                 value = MoneyFormatter.formatRupees(bill.rentAmountPaise),
                 valueColor = NavyPrimary,
                 boldValue = true
@@ -468,7 +540,7 @@ internal fun BillSummaryCard(
                 BillIconValueRow(
                     icon = Icons.Filled.History,
                     iconTint = StatusOrange,
-                    label = "Previous Outstanding",
+                    label = stringResource(R.string.label_previous_outstanding),
                     value = MoneyFormatter.formatRupees(bill.previousOutstandingPaise),
                     valueColor = StatusOrange,
                     boldValue = true
@@ -513,7 +585,7 @@ internal fun BillSummaryCard(
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = "Total Amount",
+                        text = stringResource(R.string.label_total_amount),
                         style = MaterialTheme.typography.titleMedium,
                         color = NavyPrimary,
                         fontWeight = FontWeight.Bold,
@@ -533,7 +605,7 @@ internal fun BillSummaryCard(
             BillIconValueRow(
                 icon = Icons.Filled.Payments,
                 iconTint = StatusGreen,
-                label = "Total Paid",
+                label = stringResource(R.string.label_total_paid),
                 value = MoneyFormatter.formatRupees(bill.totalPaidPaise),
                 valueColor = StatusGreen,
                 boldValue = true,
@@ -543,7 +615,7 @@ internal fun BillSummaryCard(
             BillIconValueRow(
                 icon = Icons.Filled.HourglassBottom,
                 iconTint = if (bill.remainingAmountPaise > 0L) StatusRed else StatusGreen,
-                label = "Remaining Amount",
+                label = stringResource(R.string.label_remaining_amount),
                 value = MoneyFormatter.formatRupees(bill.remainingAmountPaise),
                 valueColor = if (bill.remainingAmountPaise > 0L) StatusRed else StatusGreen,
                 boldValue = true,
@@ -605,6 +677,7 @@ internal fun BillPaymentsSectionCard(
     onOpenPaymentDetails: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val appLocale = LocalAppLocale.current
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -624,7 +697,7 @@ internal fun BillPaymentsSectionCard(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "Payment Details",
+                    text = stringResource(R.string.label_payment_details),
                     style = MaterialTheme.typography.titleMedium,
                     color = NavyPrimary,
                     fontWeight = FontWeight.Bold,
@@ -658,7 +731,7 @@ internal fun BillPaymentsSectionCard(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "No payments recorded for this bill yet.",
+                            text = stringResource(R.string.empty_bill_payments),
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -670,9 +743,11 @@ internal fun BillPaymentsSectionCard(
                         val receiptNo = receiptsByPaymentId[pay.paymentId]?.receiptNumber
                             ?: pay.transactionReference?.takeIf { it.isNotBlank() }
                             ?: pay.paymentNumber
-                        val statusLabel = TenantDetailsFilters.paymentDisplayStatus(pay)
+                        val canonicalStatus = TenantDetailsFilters.paymentDisplayStatus(pay)
+                        val statusLabel = localizedPaymentDisplayStatus(pay)
+                        val methodLabel = PaymentMethod.fromString(pay.paymentMethod).localizedLabel()
                         val isReversed = pay.paymentStatus == "REVERSED" || pay.paymentStatus == "REJECTED"
-                        val isConfirmed = statusLabel == "Confirmed"
+                        val isConfirmed = canonicalStatus == "Confirmed"
                         val statusBg = when {
                             isReversed -> SoftRedSurface
                             isConfirmed -> SoftGreenSurface
@@ -719,14 +794,14 @@ internal fun BillPaymentsSectionCard(
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = "${DateUtils.formatDisplayDate(pay.paymentDate)} • ${pay.paymentMethod}",
+                                        text = "${DateUtils.formatDisplayDate(pay.paymentDate, locale = appLocale)} • $methodLabel",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "Ref: $receiptNo",
+                                        text = stringResource(R.string.format_payment_ref, receiptNo),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = TextSecondary,
                                         maxLines = 1,
@@ -738,7 +813,7 @@ internal fun BillPaymentsSectionCard(
                                 Spacer(Modifier.width(2.dp))
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                    contentDescription = "Open payment",
+                                    contentDescription = stringResource(R.string.cd_open_payment_details),
                                     tint = TextMuted,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -760,6 +835,8 @@ internal fun BillAuditHistoryCard(
     audits: List<AuditLogEntity>,
     modifier: Modifier = Modifier
 ) {
+    val appLocale = LocalAppLocale.current
+    val reasonTemplate = stringResource(R.string.format_audit_reason, "%s")
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -777,7 +854,7 @@ internal fun BillAuditHistoryCard(
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                text = "Audit History",
+                text = stringResource(R.string.label_audit_history),
                 style = MaterialTheme.typography.titleSmall,
                 color = NavyPrimary,
                 fontWeight = FontWeight.Bold
@@ -796,10 +873,13 @@ internal fun BillAuditHistoryCard(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 audits.forEachIndexed { idx, log ->
-                    val detail = formatAuditLogDetail(log)
+                    val detail = formatAuditLogDetail(log) { reason ->
+                        reasonTemplate.replace("%s", reason)
+                    }
+                    val actionLabel = localizedAuditAction(log.actionType)
                     Column {
                         Text(
-                            text = "${log.actionType}  •  ${DateUtils.formatEpochToDisplay(log.createdAt)}",
+                            text = "$actionLabel  •  ${DateUtils.formatEpochToDisplay(log.createdAt, locale = appLocale)}",
                             style = MaterialTheme.typography.bodySmall,
                             color = NavyPrimary,
                             fontWeight = FontWeight.SemiBold

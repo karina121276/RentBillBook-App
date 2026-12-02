@@ -2,7 +2,6 @@ package com.thecorporatedeveloper.rentbillbook.di
 
 import android.content.Context
 import com.thecorporatedeveloper.rentbillbook.core.database.RentBillBookDatabase
-import com.thecorporatedeveloper.rentbillbook.core.firebase.FirebaseStorageService
 import com.thecorporatedeveloper.rentbillbook.core.firebase.FirestoreSyncService
 import com.thecorporatedeveloper.rentbillbook.core.pdf.PdfExportService
 import com.thecorporatedeveloper.rentbillbook.core.security.PinSecurityManager
@@ -19,12 +18,8 @@ class AppContainer(context: Context) {
         PinSecurityManager(appContext)
     }
 
-    val storageService: FirebaseStorageService by lazy {
-        FirebaseStorageService(appContext)
-    }
-
     val syncService: FirestoreSyncService by lazy {
-        FirestoreSyncService(appContext, database, storageService, pinSecurityManager)
+        FirestoreSyncService(appContext, database, pinSecurityManager)
     }
 
     val pdfExportService: PdfExportService by lazy {
@@ -36,8 +31,7 @@ class AppContainer(context: Context) {
             context = appContext,
             db = database,
             syncService = syncService,
-            securityManager = pinSecurityManager,
-            storageService = storageService
+            securityManager = pinSecurityManager
         )
     }
 }

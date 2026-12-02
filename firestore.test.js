@@ -597,10 +597,47 @@ test("TenancyReminder sync rules, slot limits, reminder notifications, and cross
   await assertSucceeds(
     rootA.collection("notifications").doc("notif_rem_2").set({
       landlordId: LANDLORD_A,
-      title: "Monthly Bill Reminder — Room 101",
+      title: "Bill Ready to Generate",
       message: "Electricity reading recorded for Room 101. Please generate the Aug-Sep bill.",
       notificationType: "BILL_REMINDER",
       relatedEntityId: "rem_tenancy_1_2026_09",
+      relatedEntityType: "REMINDER",
+      propertyId: "prop_1",
+      tenancyId: "tenancy_1",
+      billingPeriod: "2026-08",
+      read: false,
+      resolved: false,
+      createdAt: ts,
+    })
+  );
+  await assertSucceeds(
+    rootA.collection("notifications").doc("notif_due_1").set({
+      landlordId: LANDLORD_A,
+      title: "Pending Payment Reminder",
+      message: "Mangesh (Room 101) has an outstanding balance of ₹2,600.",
+      notificationType: "PENDING_PAYMENT_REMINDER",
+      relatedEntityId: "bill_1",
+      relatedEntityType: "BILL",
+      billId: "bill_1",
+      read: false,
+      resolved: false,
+      createdAt: ts,
+    })
+  );
+  await assertSucceeds(
+    rootA.collection("notifications").doc("notif_due_1").update({
+      read: true,
+      resolved: true,
+    })
+  );
+  // Prohibited legacy notification types must be rejected
+  await assertFails(
+    rootA.collection("notifications").doc("notif_prohibited").set({
+      landlordId: LANDLORD_A,
+      title: "New Tenant Added",
+      message: "Not allowed",
+      notificationType: "NEW_TENANT",
+      relatedEntityId: "ten_1",
       read: false,
       createdAt: ts,
     })

@@ -284,6 +284,9 @@ interface DocumentNotificationSyncDao {
     @Query("SELECT * FROM notifications WHERE landlordId = :landlordId")
     suspend fun getNotifications(landlordId: String): List<NotificationEntity>
 
+    @Query("SELECT * FROM notifications WHERE landlordId = :landlordId AND notificationId = :notificationId LIMIT 1")
+    suspend fun getNotification(landlordId: String, notificationId: String): NotificationEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertNotification(notification: NotificationEntity)
 
@@ -292,6 +295,15 @@ interface DocumentNotificationSyncDao {
 
     @Query("UPDATE notifications SET isRead = 1 WHERE landlordId = :landlordId")
     suspend fun markAllNotificationsRead(landlordId: String)
+
+    @Query("UPDATE notifications SET isResolved = 1, isRead = 1 WHERE landlordId = :landlordId AND notificationId = :notificationId")
+    suspend fun resolveNotification(landlordId: String, notificationId: String)
+
+    @Query("DELETE FROM notifications WHERE landlordId = :landlordId AND notificationId = :notificationId")
+    suspend fun deleteNotification(landlordId: String, notificationId: String)
+
+    @Query("DELETE FROM notifications WHERE landlordId = :landlordId AND notificationType NOT IN ('PAYMENT_RECEIVED', 'READING_REMINDER', 'BILL_REMINDER', 'PENDING_PAYMENT_REMINDER')")
+    suspend fun deleteUnsupportedNotifications(landlordId: String)
 
     @Query("SELECT * FROM audit_logs WHERE landlordId = :landlordId ORDER BY createdAt DESC")
     fun observeAuditLogs(landlordId: String): Flow<List<AuditLogEntity>>
@@ -308,11 +320,20 @@ interface DocumentNotificationSyncDao {
     @Query("SELECT * FROM sync_queue WHERE landlordId = :landlordId AND syncStatus IN ('PENDING_SYNC', 'SYNC_FAILED') ORDER BY createdAt ASC")
     suspend fun getPendingSyncItems(landlordId: String): List<SyncQueueEntity>
 
+    @Query("SELECT * FROM sync_queue WHERE landlordId = :landlordId AND syncStatus IN ('PENDING_SYNC', 'SYNC_FAILED', 'NEEDS_ATTENTION') ORDER BY createdAt ASC")
+    suspend fun getReconcilableSyncItems(landlordId: String): List<SyncQueueEntity>
+
+    @Query("SELECT * FROM sync_queue WHERE landlordId = :landlordId ORDER BY createdAt ASC")
+    suspend fun getAllSyncQueueItems(landlordId: String): List<SyncQueueEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun enqueueSync(item: SyncQueueEntity)
 
     @Query("UPDATE sync_queue SET syncStatus = :status, retryCount = :retryCount, lastError = :lastError WHERE operationId = :operationId")
     suspend fun updateSyncItemStatus(operationId: String, status: String, retryCount: Int, lastError: String?)
+
+    @Query("UPDATE sync_queue SET syncStatus = 'SYNCED', lastError = NULL WHERE landlordId = :landlordId AND entityType = :entityType AND entityId = :entityId AND syncStatus != 'SYNCED'")
+    suspend fun markEntityQueueSynced(landlordId: String, entityType: String, entityId: String)
 
     @Query("DELETE FROM sync_queue WHERE syncStatus = 'SYNCED' AND createdAt < :olderThanMs")
     suspend fun pruneSyncedQueue(olderThanMs: Long)

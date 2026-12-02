@@ -30,7 +30,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SyncQueueEntity::class,
         TenancyReminderEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class RentBillBookDatabase : RoomDatabase() {
@@ -99,6 +99,25 @@ abstract class RentBillBookDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE notifications ADD COLUMN `relatedEntityType` TEXT")
+                db.execSQL("ALTER TABLE notifications ADD COLUMN `propertyId` TEXT")
+                db.execSQL("ALTER TABLE notifications ADD COLUMN `unitId` TEXT")
+                db.execSQL("ALTER TABLE notifications ADD COLUMN `tenantId` TEXT")
+                db.execSQL("ALTER TABLE notifications ADD COLUMN `tenancyId` TEXT")
+                db.execSQL("ALTER TABLE notifications ADD COLUMN `billId` TEXT")
+                db.execSQL("ALTER TABLE notifications ADD COLUMN `paymentId` TEXT")
+                db.execSQL("ALTER TABLE notifications ADD COLUMN `billingPeriod` TEXT")
+                db.execSQL("ALTER TABLE notifications ADD COLUMN `isResolved` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_notifications_notificationType` ON `notifications` (`notificationType`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_notifications_isRead` ON `notifications` (`isRead`)")
+                db.execSQL(
+                    "DELETE FROM notifications WHERE notificationType NOT IN ('PAYMENT_RECEIVED', 'READING_REMINDER', 'BILL_REMINDER', 'PENDING_PAYMENT_REMINDER')"
+                )
+            }
+        }
+
         fun getInstance(context: Context): RentBillBookDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -106,7 +125,7 @@ abstract class RentBillBookDatabase : RoomDatabase() {
                     RentBillBookDatabase::class.java,
                     "rentbillbook.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }

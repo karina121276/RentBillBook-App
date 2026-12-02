@@ -25,8 +25,6 @@ import com.thecorporatedeveloper.rentbillbook.core.backup.BackupZipManager
 import com.thecorporatedeveloper.rentbillbook.core.backup.RestoreMode
 import com.thecorporatedeveloper.rentbillbook.core.common.AttachmentStorageManager
 import com.thecorporatedeveloper.rentbillbook.core.database.RentBillBookDatabase
-import com.thecorporatedeveloper.rentbillbook.core.firebase.CloudStorageTransport
-import com.thecorporatedeveloper.rentbillbook.core.firebase.FirebaseStorageService
 import com.thecorporatedeveloper.rentbillbook.core.firebase.FirestoreSyncService
 import com.thecorporatedeveloper.rentbillbook.core.pdf.PdfExportService
 import com.thecorporatedeveloper.rentbillbook.core.reminder.MonthlyReminderScheduler
@@ -66,33 +64,9 @@ class CompleteZipBackupRestoreTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private class FakeCloudStorageTransport : CloudStorageTransport {
-        val objects = linkedMapOf<String, Pair<ByteArray, String>>()
-        var failNextUpload = false
-
-        override suspend fun putBytes(cloudPath: String, bytes: ByteArray, mimeType: String) {
-            if (failNextUpload) throw IOException("Simulated offline network failure")
-            objects[cloudPath] = bytes.copyOf() to mimeType
-        }
-
-        override suspend fun getBytes(cloudPath: String, maxDownloadBytes: Long): ByteArray {
-            return objects[cloudPath]?.first?.copyOf()
-                ?: throw IOException("Cloud object not found: $cloudPath")
-        }
-
-        override suspend fun deletePath(cloudPath: String) {
-            objects.remove(cloudPath)
-        }
-
-        override suspend fun listPaths(prefixPath: String): List<String> =
-            objects.keys.filter { it.startsWith(prefixPath) }
-    }
-
     private lateinit var context: Context
     private lateinit var db: RentBillBookDatabase
     private lateinit var securityManager: PinSecurityManager
-    private lateinit var transport: FakeCloudStorageTransport
-    private lateinit var storageService: FirebaseStorageService
     private lateinit var syncService: FirestoreSyncService
     private lateinit var repository: RentBillBookRepository
     private lateinit var pdfService: PdfExportService
@@ -120,20 +94,13 @@ class CompleteZipBackupRestoreTest {
             securityManager.clearPin()
             securityManager.setLanguageCode("en")
         }
-        transport = FakeCloudStorageTransport()
-        storageService = FirebaseStorageService(
-            context = context,
-            transportOverride = transport,
-            authenticatedUidOverride = { uid }
-        )
         syncService = FirestoreSyncService(
             dbProvider = { throw IllegalStateException("Offline test Firestore") },
             localDb = db,
-            storageService = storageService,
             securityManager = securityManager,
             authenticatedUidOverride = { uid }
         )
-        repository = RentBillBookRepository(context, db, syncService, securityManager, storageService)
+        repository = RentBillBookRepository(context, db, syncService, securityManager)
         pdfService = PdfExportService(context)
 
         store = ViewModelStore()
@@ -381,17 +348,16 @@ class CompleteZipBackupRestoreTest {
             landlordId = uid,
             inspection = inspection,
             mode = RestoreMode.MERGE_KEEP_EXISTING,
-            confirmOverwrite = false,
-            uploadRestoredFilesToCloud = true
+            confirmOverwrite = false
         ).getOrThrow()
 
         assertTrue(restoreReport.verifiedInDatabase)
         assertEquals(2, restoreReport.attachmentsExpected)
         assertEquals(2, restoreReport.attachmentsRestored)
         assertTrue(restoreReport.missingOrFailedAttachments.isEmpty())
-        assertEquals(1, restoreReport.attachmentsUploadedToCloud) // 1 DocumentEntity uploaded to cloud storage
+        assertEquals(0, restoreReport.attachmentsUploadedToCloud)
 
-        // Verify restored DB entities, exact amounts & balances, and working file paths for viewing
+        // Verify restored DB entities, exact amounts & balances, and working local file paths for viewing
         val restoredProp = db.propertyUnitDao().getProperty(uid, prop.propertyId)!!
         val restoredPropFile = AttachmentStorageManager.resolvePhotoModel(context, restoredProp.photoPath) as? File
         assertNotNull(restoredPropFile)
@@ -401,7 +367,7 @@ class CompleteZipBackupRestoreTest {
         val restoredDocLocal = AttachmentStorageManager.findReadableLocalFileForDocument(context, restoredDoc)
         assertNotNull(restoredDocLocal)
         assertArrayEquals(idBytes, restoredDocLocal!!.readBytes())
-        assertEquals("UPLOADED", restoredDoc.uploadStatus)
+        assertEquals("LOCAL_ONLY", restoredDoc.uploadStatus)
 
         val liveState = viewModel.uiState.first { it.bills.isNotEmpty() && it.payments.isNotEmpty() }
         assertEquals(1, liveState.receipts.size)
@@ -478,8 +444,7 @@ class CompleteZipBackupRestoreTest {
             landlordId = uid,
             inspection = inspection,
             mode = RestoreMode.OVERWRITE_EXISTING,
-            confirmOverwrite = false,
-            uploadRestoredFilesToCloud = false
+            confirmOverwrite = false
         )
         assertTrue(unconfirmedOverwrite.isFailure)
         assertEquals(2, db.propertyUnitDao().getProperties(uid).size)
@@ -489,8 +454,7 @@ class CompleteZipBackupRestoreTest {
             landlordId = uid,
             inspection = inspection,
             mode = RestoreMode.MERGE_KEEP_EXISTING,
-            confirmOverwrite = false,
-            uploadRestoredFilesToCloud = false
+            confirmOverwrite = false
         ).getOrThrow()
         assertEquals(2, db.propertyUnitDao().getProperties(uid).size)
         assertTrue(mergeRes.verifiedInDatabase)
@@ -500,49 +464,13 @@ class CompleteZipBackupRestoreTest {
             landlordId = uid,
             inspection = inspection,
             mode = RestoreMode.OVERWRITE_EXISTING,
-            confirmOverwrite = true,
-            uploadRestoredFilesToCloud = false
+            confirmOverwrite = true
         ).getOrThrow()
         assertTrue(overwriteRes.verifiedInDatabase)
         val afterOverwrite = db.propertyUnitDao().getProperties(uid)
         assertEquals(1, afterOverwrite.size)
         assertEquals(p1.propertyId, afterOverwrite.first().propertyId)
         assertFalse(afterOverwrite.any { it.propertyId == p2.propertyId })
-    }
-
-    @Test
-    fun `offline upload marks FAILED preserving local file and retryPendingDocumentUploads promotes to UPLOADED`() = runBlocking {
-        val docBytes = "TENANT_PAYMENT_PROOF_IMAGE".toByteArray()
-        val extFile = createTempSampleFile("pay_retry.png", docBytes)
-        val doc = repository.saveDocument(
-            uid, "PAYMENT_PROOF", "pay_retry.png", Uri.fromFile(extFile).toString(),
-            "image/png", docBytes.size.toLong()
-        ).getOrThrow()
-        assertEquals("PENDING_UPLOAD", doc.uploadStatus)
-
-        // First upload attempt fails due to offline transport -> status FAILED, local file preserved!
-        transport.failNextUpload = true
-        val (up1, fail1) = repository.retryPendingDocumentUploads(uid).getOrThrow()
-        assertEquals(0, up1)
-        assertEquals(1, fail1)
-
-        val afterFail = db.documentNotificationSyncDao().getDocuments(uid).first { it.documentId == doc.documentId }
-        assertEquals("FAILED", afterFail.uploadStatus)
-        val localCopy = AttachmentStorageManager.findReadableLocalFileForDocument(context, afterFail)
-        assertNotNull(localCopy)
-        assertArrayEquals(docBytes, localCopy!!.readBytes())
-
-        // Network returns -> automatic retry uploads to cloud storage and updates status to UPLOADED
-        transport.failNextUpload = false
-        val (up2, fail2) = repository.retryPendingDocumentUploads(uid).getOrThrow()
-        assertEquals(1, up2)
-        assertEquals(0, fail2)
-
-        val afterSuccess = db.documentNotificationSyncDao().getDocuments(uid).first { it.documentId == doc.documentId }
-        assertEquals("UPLOADED", afterSuccess.uploadStatus)
-        assertTrue(afterSuccess.storagePath.startsWith("landlords/$uid/payment-proofs/"))
-        assertTrue(transport.objects.containsKey(afterSuccess.storagePath))
-        assertArrayEquals(docBytes, transport.objects[afterSuccess.storagePath]?.first)
     }
 
     @Test
@@ -571,8 +499,7 @@ class CompleteZipBackupRestoreTest {
             landlordId = uid,
             inspection = inspection,
             mode = RestoreMode.MERGE_KEEP_EXISTING,
-            confirmOverwrite = false,
-            uploadRestoredFilesToCloud = false
+            confirmOverwrite = false
         ).getOrThrow()
 
         assertTrue(restoreReport.verifiedInDatabase)
@@ -583,9 +510,8 @@ class CompleteZipBackupRestoreTest {
     }
 
     @Test
-    fun `BackupRestoreExportScreen creates ZIP backup, displays Verification Report, and enforces overwrite confirmation warning`() {
+    fun `BackupRestoreExportScreen creates ZIP backup, displays Verification Report, and has zero pending cloud upload banners`() {
         val sampleFile = createTempSampleFile("ui_doc.pdf", "UI_DOC_CONTENT".toByteArray())
-        transport.failNextUpload = true
         runBlocking {
             repository.saveProperty(uid, null, "UI Heights", "Pune", "Residential Building", photoPath = null, notes = null).getOrThrow()
             repository.saveDocument(
@@ -605,15 +531,10 @@ class CompleteZipBackupRestoreTest {
                 )
             }
         }
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            Shadows.shadowOf(Looper.getMainLooper()).idle()
-            composeRule.onAllNodes(hasTestTag("pending_cloud_uploads_card")).fetchSemanticsNodes().isNotEmpty()
-        }
         composeRule.waitForIdle()
 
-        // Pending cloud uploads banner is shown when LOCAL_ONLY / FAILED doc exists
-        composeRule.onNodeWithTag("pending_cloud_uploads_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("retry_cloud_uploads_button").assertIsDisplayed()
+        // No Firebase Storage pending cloud uploads banner is shown for local-only attachments
+        assertEquals(0, composeRule.onAllNodes(hasTestTag("pending_cloud_uploads_card")).fetchSemanticsNodes().size)
 
         // Create Complete ZIP Backup
         composeRule.onNodeWithTag("create_backup_button").performClick()

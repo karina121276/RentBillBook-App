@@ -36,7 +36,7 @@ import com.thecorporatedeveloper.rentbillbook.feature.auth.CreatePinScreen
 import com.thecorporatedeveloper.rentbillbook.feature.auth.VerifyPinScreen
 import com.thecorporatedeveloper.rentbillbook.feature.main.RentBillBookUiState
 import com.thecorporatedeveloper.rentbillbook.feature.main.RentBillBookViewModel
-import com.thecorporatedeveloper.rentbillbook.feature.reports.NotificationsScreen
+import com.thecorporatedeveloper.rentbillbook.feature.notifications.NotificationsScreen
 import com.thecorporatedeveloper.rentbillbook.feature.settings.AboutRentBillBookScreen
 import com.thecorporatedeveloper.rentbillbook.feature.settings.AppLanguageScreen
 import com.thecorporatedeveloper.rentbillbook.feature.settings.BackupRestoreExportScreen
@@ -149,9 +149,9 @@ class SettingsRedesignAndSecurityTest {
         val notif1 = NotificationEntity(
             notificationId = "n_1",
             landlordId = uid,
-            title = "Bill Generated",
+            title = "Bill Ready to Generate",
             message = "Room 101 bill ready",
-            notificationType = "BILL_GENERATED",
+            notificationType = "BILL_REMINDER",
             relatedEntityId = "bill_1",
             isRead = false,
             createdAt = now
@@ -619,7 +619,7 @@ class SettingsRedesignAndSecurityTest {
             NotificationEntity("n_yest", uid, "Payment Received", "₹2,000 from Mangesh", "PAYMENT_RECEIVED", "pay_1", false, oneDayAgo)
         )
         db.documentNotificationSyncDao().upsertNotification(
-            NotificationEntity("n_old", uid, "New Tenant Added", "Raj added", "NEW_TENANT", "ten_1", true, fourDaysAgo)
+            NotificationEntity("n_old", uid, "Reading Reminder", "Please record reading for Room 101.", "READING_REMINDER", "rem_old", true, fourDaysAgo)
         )
 
         var openedEntityId: String? = null

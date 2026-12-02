@@ -359,6 +359,10 @@ class TenantDetailsRedesignTest {
             createdAt = now + 300L
         )
 
+        val testDocsDir = File(ApplicationProvider.getApplicationContext<Context>().filesDir, "test_docs").apply { mkdirs() }
+        val localIdProofFile = File(testDocsDir, "aadhaar.jpg").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+        val localAgreementFile = File(testDocsDir, "agreement.pdf").apply { writeBytes(byteArrayOf(5, 6, 7, 8)) }
+
         val docIdProof = DocumentEntity(
             documentId = "doc_id_1",
             landlordId = uid,
@@ -368,7 +372,7 @@ class TenantDetailsRedesignTest {
             propertyId = "prop_1",
             documentType = "ID_PROOF",
             fileName = "IMG_20261125_105018.jpg",
-            storagePath = "content://docs/aadhaar.jpg",
+            storagePath = localIdProofFile.absolutePath,
             mimeType = "image/jpeg",
             fileSize = 4_300_000L,
             uploadStatus = "LOCAL_ONLY",
@@ -383,10 +387,10 @@ class TenantDetailsRedesignTest {
             propertyId = "prop_1",
             documentType = "AGREEMENT",
             fileName = "rent_agreement_2026.pdf",
-            storagePath = "content://docs/agreement.pdf",
+            storagePath = localAgreementFile.absolutePath,
             mimeType = "application/pdf",
             fileSize = 1_200_000L,
-            uploadStatus = "UPLOADED",
+            uploadStatus = "LOCAL_ONLY",
             uploadedAt = now - 1000L
         )
         val docOther = DocumentEntity(
@@ -398,10 +402,10 @@ class TenantDetailsRedesignTest {
             propertyId = "prop_1",
             documentType = "OTHER",
             fileName = "police_verification.pdf",
-            storagePath = "content://docs/pv.pdf",
+            storagePath = "local://doc_oth_1/police_verification.pdf",
             mimeType = "application/pdf",
             fileSize = 512_000L,
-            uploadStatus = "PENDING_UPLOAD",
+            uploadStatus = "LOCAL_ONLY",
             uploadedAt = now - 2000L
         )
         // Must NOT appear in Tenant Documents tab
@@ -616,23 +620,23 @@ class TenantDetailsRedesignTest {
             composeRule.onNodeWithTag("tab_documents").performScrollTo().performClick()
             composeRule.waitForIdle()
 
-            // Default Identity Proof shows IMG_20261125_105018.jpg and Local Only badge
+            // Default Identity Proof shows IMG_20261125_105018.jpg and Saved Locally badge
             composeRule.onNodeWithText("IMG_20261125_105018.jpg").assertIsDisplayed()
-            composeRule.onNodeWithText("Local Only").assertIsDisplayed()
+            composeRule.onNodeWithText("Saved Locally").assertIsDisplayed()
             assertEquals(0, composeRule.onAllNodesWithText("rent_agreement_2026.pdf").fetchSemanticsNodes().size)
 
             // Switch category filter to Rental Agreement
             composeRule.onNodeWithTag("doc_filter_AGREEMENT").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithText("rent_agreement_2026.pdf").assertIsDisplayed()
-            composeRule.onNodeWithText("Synced").assertIsDisplayed()
+            composeRule.onNodeWithText("Saved Locally").assertIsDisplayed()
             assertEquals(0, composeRule.onAllNodesWithText("IMG_20261125_105018.jpg").fetchSemanticsNodes().size)
 
-            // Switch category filter to Other
+            // Switch category filter to Other (metadata-only / missing local file shows Not on Device)
             composeRule.onNodeWithTag("doc_filter_OTHER").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithText("police_verification.pdf").assertIsDisplayed()
-            composeRule.onNodeWithText("Pending Sync").assertIsDisplayed()
+            composeRule.onNodeWithText("Not on Device").assertIsDisplayed()
 
             // Preview dialog opens cleanly
             composeRule.onNodeWithTag("preview_doc_doc_oth_1").performClick()

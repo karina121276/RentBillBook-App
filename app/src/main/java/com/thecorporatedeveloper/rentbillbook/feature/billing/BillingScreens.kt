@@ -25,10 +25,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import com.thecorporatedeveloper.rentbillbook.ads.AdsterraOffersSection
-import com.thecorporatedeveloper.rentbillbook.ads.AdsterraPlacementIds
-import com.thecorporatedeveloper.rentbillbook.ads.InMobiAdConfig
-import com.thecorporatedeveloper.rentbillbook.ads.InMobiBannerAd
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbErrorState
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.ShimmerDetailScreen
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.ShimmerListScreen
@@ -79,6 +75,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -88,6 +85,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.thecorporatedeveloper.rentbillbook.R
 import com.thecorporatedeveloper.rentbillbook.core.common.DateUtils
+import com.thecorporatedeveloper.rentbillbook.core.common.LocalAppLocale
 import com.thecorporatedeveloper.rentbillbook.core.common.MoneyFormatter
 import com.thecorporatedeveloper.rentbillbook.core.reminder.ReminderEngine
 import com.thecorporatedeveloper.rentbillbook.core.database.BillEntity
@@ -487,17 +485,6 @@ fun BillListScreen(
                             }
                         }
                     }
-                }
-
-                item(key = "ad_banner_bills") {
-                    InMobiBannerAd(
-                        placementId = InMobiAdConfig.BANNER_PLACEMENT_ID,
-                        screenTag = "bills"
-                    )
-                }
-
-                item(key = "ad_offers_bills") {
-                    AdsterraOffersSection(placementId = AdsterraPlacementIds.BILLS_OFFERS)
                 }
             }
                 }
@@ -1174,6 +1161,7 @@ fun BillDetailsScreen(
     onOpenPaymentDetails: (String) -> Unit,
     onDeleted: () -> Unit = onBack
 ) {
+    val context = LocalContext.current
     val bill = state.bills.firstOrNull { it.billId == billId }
     val unit = bill?.let { b -> state.units.firstOrNull { it.unitId == b.unitId } }
     val tenant = bill?.let { b -> state.tenants.firstOrNull { it.tenantId == b.tenantId } }
@@ -1252,7 +1240,7 @@ fun BillDetailsScreen(
         ) {
             RbbTopBar(title = stringResource(R.string.bill_details_title), onBack = onBack)
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Bill not found.", color = TextSecondary)
+                Text(stringResource(R.string.empty_bill_not_found), color = TextSecondary)
             }
         }
         return
@@ -1282,8 +1270,8 @@ fun BillDetailsScreen(
         // 2. Bill Information Card
         item(key = "bill_info") {
             BillInformationCard(
-                unitName = unit?.unitName ?: "Unit",
-                tenantName = tenant?.fullName ?: "Tenant",
+                unitName = unit?.unitName ?: stringResource(R.string.label_unit),
+                tenantName = tenant?.fullName ?: stringResource(R.string.label_tenant),
                 bill = bill,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
@@ -1311,7 +1299,7 @@ fun BillDetailsScreen(
                     border = BorderStroke(1.dp, BorderSubtle)
                 ) {
                     Text(
-                        text = "This bill has recorded payments. Direct editing and deletion are locked to preserve your ledger — reverse a payment first if a correction is needed.",
+                        text = stringResource(R.string.bill_paid_locked_notice),
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
@@ -1361,18 +1349,19 @@ fun BillDetailsScreen(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "Preview / PDF",
+                        text = stringResource(R.string.action_preview_pdf),
                         style = MaterialTheme.typography.labelLarge,
                         color = NavyPrimary,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1,
+                        maxLines = 2,
+                        textAlign = TextAlign.Center,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
 
                 if (bill.remainingAmountPaise > 0L) {
                     RbbGradientPillButton(
-                        text = "Record Payment",
+                        text = stringResource(R.string.record_payment_title),
                         icon = Icons.Filled.CurrencyRupee,
                         onClick = onRecordPayment,
                         modifier = Modifier.weight(1f),
@@ -1391,13 +1380,6 @@ fun BillDetailsScreen(
                 )
             }
         }
-
-        // 8. Sponsored Offers only (NO InMobi ad on Bill Details, placed well away from amounts & payment actions)
-        item(key = "ad_offers_bill_details") {
-            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                AdsterraOffersSection(placementId = AdsterraPlacementIds.BILL_DETAILS_OFFERS)
-            }
-        }
     }
 
     if (showCorrectionDialog) {
@@ -1413,9 +1395,9 @@ fun BillDetailsScreen(
                     isMutating = false
                     res.onSuccess {
                         showCorrectionDialog = false
-                        viewModel.showMessage("Bill updated and audit entry logged.")
+                        viewModel.showMessage(context.getString(R.string.msg_bill_updated_audit))
                     }.onFailure {
-                        viewModel.showMessage(it.message ?: "Correction failed")
+                        viewModel.showMessage(it.message ?: context.getString(R.string.msg_correction_failed))
                     }
                 }
             }
@@ -1425,9 +1407,9 @@ fun BillDetailsScreen(
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { if (!isMutating) showDeleteConfirm = false },
-            title = { Text("Delete Unpaid Bill?") },
+            title = { Text(stringResource(R.string.dialog_delete_bill_title)) },
             text = {
-                Text("Delete bill ${bill.billNumber}? Any linked electricity reading will be unlinked so you can edit or re-bill it.")
+                Text(stringResource(R.string.dialog_delete_bill_message, bill.billNumber))
             },
             confirmButton = {
                 TextButton(
@@ -1439,19 +1421,21 @@ fun BillDetailsScreen(
                             isMutating = false
                             res.onSuccess {
                                 showDeleteConfirm = false
-                                viewModel.showMessage("Bill ${bill.billNumber} deleted.")
+                                viewModel.showMessage(context.getString(R.string.msg_bill_deleted, bill.billNumber))
                                 onDeleted()
                             }.onFailure { err ->
                                 showDeleteConfirm = false
-                                viewModel.showMessage(err.message ?: "Failed to delete bill")
+                                viewModel.showMessage(err.message ?: context.getString(R.string.msg_bill_delete_failed))
                             }
                         }
                     },
                     modifier = Modifier.testTag("confirm_delete_bill_btn")
-                ) { Text("Delete", color = StatusRed, fontWeight = FontWeight.Bold) }
+                ) { Text(stringResource(R.string.action_delete), color = StatusRed, fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
-                TextButton(enabled = !isMutating, onClick = { showDeleteConfirm = false }) { Text("Cancel") }
+                TextButton(enabled = !isMutating, onClick = { showDeleteConfirm = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             }
         )
     }
@@ -1465,6 +1449,7 @@ private fun CorrectBillDialog(
     onDismiss: () -> Unit,
     onSave: (Long, Long, String) -> Unit
 ) {
+    val context = LocalContext.current
     var rent by remember { mutableStateOf(initialRent) }
     var elec by remember { mutableStateOf(initialElectricity) }
     var reason by remember { mutableStateOf("") }
@@ -1472,25 +1457,41 @@ private fun CorrectBillDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Correct Unpaid Bill", color = NavyPrimary, fontWeight = FontWeight.Bold) },
+        title = {
+            Text(
+                stringResource(R.string.dialog_correct_bill_title),
+                color = NavyPrimary,
+                fontWeight = FontWeight.Bold
+            )
+        },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    "Allowed only while no payment has been recorded. An audit log entry will be saved.",
+                    stringResource(R.string.dialog_correct_bill_desc),
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
-                RbbAmountField("Monthly Rent (₹)", rent, { rent = it; validationError = null }, testTag = "correct_bill_rent_input")
-                RbbAmountField("Electricity (₹)", elec, { elec = it; validationError = null }, testTag = "correct_bill_elec_input")
+                RbbAmountField(
+                    stringResource(R.string.label_monthly_rent_rupees),
+                    rent,
+                    { rent = it; validationError = null },
+                    testTag = "correct_bill_rent_input"
+                )
+                RbbAmountField(
+                    stringResource(R.string.label_electricity_rupees),
+                    elec,
+                    { elec = it; validationError = null },
+                    testTag = "correct_bill_elec_input"
+                )
                 RbbFormField(
-                    label = "Correction Reason",
+                    label = stringResource(R.string.label_correction_reason),
                     value = reason,
                     onValueChange = { reason = it; validationError = null },
                     required = true,
-                    placeholder = "e.g. Meter typo correction",
+                    placeholder = stringResource(R.string.placeholder_correction_reason),
                     testTag = "correct_bill_reason_input"
                 )
                 if (!validationError.isNullOrBlank()) {
@@ -1506,16 +1507,26 @@ private fun CorrectBillDialog(
                     val rPaise = MoneyFormatter.parseRupeesToPaise(rent)
                     val ePaise = MoneyFormatter.parseRupeesToPaise(elec.ifBlank { "0" })
                     when {
-                        rPaise == null || rPaise < 0L -> validationError = "Enter a valid non-negative rent amount."
-                        ePaise == null || ePaise < 0L -> validationError = "Enter a valid non-negative electricity amount."
-                        reason.isBlank() -> validationError = "Please enter a correction reason."
+                        rPaise == null || rPaise < 0L ->
+                            validationError = context.getString(R.string.error_invalid_rent_amount)
+                        ePaise == null || ePaise < 0L ->
+                            validationError = context.getString(R.string.error_invalid_electricity_amount)
+                        reason.isBlank() ->
+                            validationError = context.getString(R.string.error_correction_reason_required)
                         else -> onSave(rPaise, ePaise, reason.trim())
                     }
                 }
-            ) { Text(if (isSaving) "Saving…" else "Save Correction") }
+            ) {
+                Text(
+                    if (isSaving) stringResource(R.string.action_saving)
+                    else stringResource(R.string.action_save_correction)
+                )
+            }
         },
         dismissButton = {
-            TextButton(enabled = !isSaving, onClick = onDismiss) { Text("Cancel") }
+            TextButton(enabled = !isSaving, onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
         }
     )
 }
@@ -1531,6 +1542,7 @@ fun BillPdfPreviewScreen(
     viewModel: RentBillBookViewModel,
     onBack: () -> Unit
 ) {
+    val appLocale = LocalAppLocale.current
     val bill = state.bills.firstOrNull { it.billId == billId }
     val unit = bill?.let { b -> state.units.firstOrNull { it.unitId == b.unitId } }
     val property = bill?.let { b -> state.properties.firstOrNull { it.propertyId == b.propertyId } }
@@ -1550,7 +1562,7 @@ fun BillPdfPreviewScreen(
                 actions = {
                     if (bill != null) {
                         IconButton(onClick = { viewModel.downloadBillPdf(bill) }) {
-                            Icon(Icons.Filled.Download, contentDescription = "Save PDF", tint = NavyPrimary)
+                            Icon(Icons.Filled.Download, contentDescription = stringResource(R.string.cd_save_pdf), tint = NavyPrimary)
                         }
                     }
                 }
@@ -1559,7 +1571,7 @@ fun BillPdfPreviewScreen(
     ) { innerPadding ->
         if (bill == null) {
             Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
-                Text("Bill not found.", color = TextSecondary)
+                Text(stringResource(R.string.empty_bill_not_found), color = TextSecondary)
             }
             return@Scaffold
         }
@@ -1591,16 +1603,16 @@ fun BillPdfPreviewScreen(
                             Spacer(Modifier.width(8.dp))
                             Column {
                                 Text("RentBillBook", style = MaterialTheme.typography.titleMedium, color = NavyPrimary, fontWeight = FontWeight.Bold)
-                                Text("Rental Property Management", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                Text(stringResource(R.string.app_subtitle), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                             }
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text("Monthly Bill", style = MaterialTheme.typography.titleMedium, color = NavyPrimary, fontWeight = FontWeight.Bold)
-                            Text("Bill No: ${bill.billNumber}", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                            Text(stringResource(R.string.label_monthly_bill), style = MaterialTheme.typography.titleMedium, color = NavyPrimary, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.label_bill_no_colon, bill.billNumber), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                             val periodDisplay = if (bill.billingPeriodStart.isNotBlank() && bill.billingPeriodEnd.isNotBlank()) {
-                                DateUtils.formatStoredBillPeriodLabel(bill.billingPeriodStart, bill.billingPeriodEnd)
+                                DateUtils.formatStoredBillPeriodLabel(bill.billingPeriodStart, bill.billingPeriodEnd, locale = appLocale)
                             } else {
-                                DateUtils.formatMonthLabel(bill.billingPeriodStart.take(7))
+                                DateUtils.formatMonthLabel(bill.billingPeriodStart.take(7), locale = appLocale)
                             }
                             Text(periodDisplay, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                         }
@@ -1619,11 +1631,11 @@ fun BillPdfPreviewScreen(
                     }
                     Surface(shape = RoundedCornerShape(12.dp), color = IceBlueSurface) {
                         Column(modifier = Modifier.padding(12.dp)) {
-                            RbbKeyValueRow("Tenant", tenant?.fullName ?: "—", boldValue = true)
-                            RbbKeyValueRow("Unit", unit?.unitName ?: "—", boldValue = true)
-                            RbbKeyValueRow("Property", property?.propertyName ?: "—")
-                            RbbKeyValueRow("Bill Date", DateUtils.formatDisplayDate(bill.billDate))
-                            RbbKeyValueRow("PDF File", previewFileName)
+                            RbbKeyValueRow(stringResource(R.string.label_tenant), tenant?.fullName ?: "—", boldValue = true)
+                            RbbKeyValueRow(stringResource(R.string.label_unit), unit?.unitName ?: "—", boldValue = true)
+                            RbbKeyValueRow(stringResource(R.string.label_property), property?.propertyName ?: "—")
+                            RbbKeyValueRow(stringResource(R.string.label_bill_date), DateUtils.formatDisplayDate(bill.billDate, locale = appLocale))
+                            RbbKeyValueRow(stringResource(R.string.label_pdf_file), previewFileName)
                         }
                     }
 
@@ -1635,21 +1647,27 @@ fun BillPdfPreviewScreen(
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Particulars", style = MaterialTheme.typography.labelLarge, color = NavyPrimary)
-                        Text("Amount", style = MaterialTheme.typography.labelLarge, color = NavyPrimary)
+                        Text(stringResource(R.string.label_particulars), style = MaterialTheme.typography.labelLarge, color = NavyPrimary)
+                        Text(stringResource(R.string.label_amount), style = MaterialTheme.typography.labelLarge, color = NavyPrimary)
                     }
                     Spacer(Modifier.height(6.dp))
                     if (lineItems.isNotEmpty()) {
                         lineItems.forEach { li ->
-                            RbbKeyValueRow(li.description, MoneyFormatter.formatRupees(li.amountPaise))
+                            val localizedLineLabel = when (li.itemType) {
+                                "RENT" -> stringResource(R.string.label_monthly_rent)
+                                "ELECTRICITY" -> localizedBillElectricityLabel(bill, lineItems)
+                                "PREVIOUS_OUTSTANDING" -> stringResource(R.string.label_previous_outstanding)
+                                else -> li.description
+                            }
+                            RbbKeyValueRow(localizedLineLabel, MoneyFormatter.formatRupees(li.amountPaise))
                             HorizontalDivider(color = DividerLight)
                         }
                     } else {
-                        RbbKeyValueRow("Monthly Rent", MoneyFormatter.formatRupees(bill.rentAmountPaise))
+                        RbbKeyValueRow(stringResource(R.string.label_monthly_rent), MoneyFormatter.formatRupees(bill.rentAmountPaise))
                         HorizontalDivider(color = DividerLight)
-                        RbbKeyValueRow("Electricity Charges", MoneyFormatter.formatRupees(bill.electricityAmountPaise))
+                        RbbKeyValueRow(stringResource(R.string.label_electricity_charges), MoneyFormatter.formatRupees(bill.electricityAmountPaise))
                         HorizontalDivider(color = DividerLight)
-                        RbbKeyValueRow("Previous Outstanding", MoneyFormatter.formatRupees(bill.previousOutstandingPaise))
+                        RbbKeyValueRow(stringResource(R.string.label_previous_outstanding), MoneyFormatter.formatRupees(bill.previousOutstandingPaise))
                     }
 
                     Spacer(Modifier.height(10.dp))
@@ -1660,7 +1678,7 @@ fun BillPdfPreviewScreen(
                                 .padding(horizontal = 12.dp, vertical = 12.dp),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("Total Payable", style = MaterialTheme.typography.titleMedium, color = NavyPrimary, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.label_total_payable), style = MaterialTheme.typography.titleMedium, color = NavyPrimary, fontWeight = FontWeight.Bold)
                             Text(
                                 MoneyFormatter.formatRupees(bill.totalPayablePaise),
                                 style = MaterialTheme.typography.titleLarge,
@@ -1672,26 +1690,19 @@ fun BillPdfPreviewScreen(
 
                     Spacer(Modifier.height(14.dp))
                     Text(
-                        "Billing Period: ${DateUtils.formatDisplayDate(bill.billingPeriodStart)} to ${DateUtils.formatDisplayDate(bill.billingPeriodEnd)}",
+                        "${stringResource(R.string.label_billing_period_plain)}: ${DateUtils.formatStoredBillPeriodLabel(bill.billingPeriodStart, bill.billingPeriodEnd, locale = appLocale)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(Modifier.height(8.dp))
-                    Text(
-                        "Thank you!",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = NavyPrimary,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 RbbPrimaryButton(
-                    text = "WhatsApp",
+                    text = stringResource(R.string.action_whatsapp),
                     icon = Icons.Filled.Share,
                     containerColor = StatusGreen,
                     onClick = { viewModel.shareBillPdf(bill, preferWhatsApp = true) },
@@ -1699,7 +1710,7 @@ fun BillPdfPreviewScreen(
                     testTag = "share_bill_whatsapp_btn"
                 )
                 RbbOutlinedButton(
-                    text = "Share / Print",
+                    text = stringResource(R.string.action_share),
                     icon = Icons.Filled.Print,
                     onClick = { viewModel.shareBillPdf(bill, preferWhatsApp = false) },
                     modifier = Modifier.weight(1f),

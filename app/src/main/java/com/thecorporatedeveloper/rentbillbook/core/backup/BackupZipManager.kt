@@ -13,6 +13,7 @@ import com.thecorporatedeveloper.rentbillbook.core.database.DocumentEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.LandlordEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.MeterEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.MeterReadingEntity
+import com.thecorporatedeveloper.rentbillbook.core.common.NotificationTypes
 import com.thecorporatedeveloper.rentbillbook.core.database.NotificationEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.PaymentAllocationEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.PaymentEntity
@@ -26,7 +27,8 @@ import com.thecorporatedeveloper.rentbillbook.core.database.TenancyReminderEntit
 import com.thecorporatedeveloper.rentbillbook.core.database.TenantEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.UnitEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.UserDeviceEntity
-import com.thecorporatedeveloper.rentbillbook.core.firebase.FirebaseStorageService
+import com.thecorporatedeveloper.rentbillbook.core.firebase.BackupReconciliationReport
+import com.thecorporatedeveloper.rentbillbook.core.firebase.SyncReconciliationEngine
 import com.thecorporatedeveloper.rentbillbook.core.security.PinSecurityManager
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
@@ -50,7 +52,6 @@ enum class BackupProgressPhase(val label: String) {
     INSPECTING_ARCHIVE("Validating backup archive"),
     EXTRACTING_ATTACHMENTS("Extracting & verifying attachments"),
     RESTORING_DATABASE("Restoring records into database"),
-    UPLOADING_TO_CLOUD("Syncing attachments to cloud storage"),
     COMPLETED("Completed"),
     FAILED("Failed")
 }
@@ -171,7 +172,8 @@ data class CompleteRestoreReport(
     val attachmentsUploadedToCloud: Int,
     val attachmentsQueuedForCloud: Int,
     val missingOrFailedAttachments: List<MissingAttachmentReport>,
-    val verifiedInDatabase: Boolean
+    val verifiedInDatabase: Boolean,
+    val reconciliationReport: BackupReconciliationReport = BackupReconciliationReport()
 )
 
 /**
@@ -182,7 +184,6 @@ data class CompleteRestoreReport(
 class BackupZipManager(
     private val context: Context,
     private val db: RentBillBookDatabase,
-    private val storageService: FirebaseStorageService,
     private val securityManager: PinSecurityManager
 ) {
     companion object {
@@ -401,7 +402,7 @@ class BackupZipManager(
                             attachmentId = candidate.attachmentId,
                             fileName = candidate.fileName,
                             category = candidate.fileCategory,
-                            reason = "Attachment file not found in local storage or Firebase Storage."
+                            reason = "Attachment file not found in local device storage."
                         )
                     } else {
                         val (bytes, resolvedMime) = resolved
@@ -703,7 +704,6 @@ class BackupZipManager(
         inspection: UnifiedBackupInspectionSummary,
         mode: RestoreMode,
         confirmOverwrite: Boolean,
-        uploadRestoredFilesToCloud: Boolean = true,
         onReconcileReminders: suspend () -> Unit = {},
         onProgress: (BackupOperationProgress) -> Unit = {}
     ): Result<CompleteRestoreReport> {
@@ -721,7 +721,6 @@ class BackupZipManager(
                     zipFile = staged,
                     mode = mode,
                     confirmOverwrite = confirmOverwrite,
-                    uploadRestoredFilesToCloud = uploadRestoredFilesToCloud,
                     onReconcileReminders = onReconcileReminders,
                     onProgress = onProgress
                 )
@@ -734,7 +733,6 @@ class BackupZipManager(
                     jsonText = jsonText,
                     mode = mode,
                     confirmOverwrite = confirmOverwrite,
-                    uploadRestoredFilesToCloud = uploadRestoredFilesToCloud,
                     onReconcileReminders = onReconcileReminders,
                     onProgress = onProgress
                 )
@@ -747,7 +745,6 @@ class BackupZipManager(
         zipFile: File,
         mode: RestoreMode,
         confirmOverwrite: Boolean,
-        uploadRestoredFilesToCloud: Boolean = true,
         onReconcileReminders: suspend () -> Unit = {},
         onProgress: (BackupOperationProgress) -> Unit = {}
     ): Result<CompleteRestoreReport> {
@@ -921,25 +918,28 @@ class BackupZipManager(
                     if (!alreadyListed) {
                         val fileName = d.optString("fileName", docId)
                         val docType = d.optString("documentType", "OTHER")
-                        val cloudPath = d.optString("storagePath").takeIf { it.startsWith("landlords/$landlordId/") }
-                        val downloaded = if (cloudPath != null) {
-                            storageService.downloadCloudBytes(landlordId, cloudPath).getOrNull()
-                        } else null
-                        if (downloaded != null && downloaded.isNotEmpty()) {
-                            AttachmentStorageManager.persistDocumentBytes(
-                                context = context,
+                        val localFallback = AttachmentStorageManager.findReadableLocalFileForDocument(
+                            context,
+                            DocumentEntity(
                                 documentId = docId,
+                                landlordId = landlordId,
+                                documentType = docType,
                                 fileName = fileName,
-                                bytes = downloaded,
+                                storagePath = d.optString("storagePath", ""),
                                 mimeType = d.optString("mimeType", "application/octet-stream"),
-                                cloudPath = cloudPath
-                            )?.let { restoredDocFiles[docId] = it.file }
+                                fileSize = d.optLong("fileSize", 0L),
+                                uploadedAt = d.optLong("uploadedAt", System.currentTimeMillis()),
+                                uploadStatus = "LOCAL_ONLY"
+                            )
+                        )
+                        if (localFallback != null) {
+                            restoredDocFiles[docId] = localFallback
                         } else {
                             missingOrFailed += MissingAttachmentReport(
                                 attachmentId = docId,
                                 fileName = fileName,
                                 category = folderForDocumentType(docType),
-                                reason = "Attachment binary was absent from backup ZIP and unavailable in cloud storage."
+                                reason = "Attachment binary was absent from backup ZIP and not found in local storage."
                             )
                         }
                     }
@@ -970,54 +970,23 @@ class BackupZipManager(
             // 3. Reconcile reminders
             onReconcileReminders()
 
-            // 4. Upload restored local documents to Firebase Storage when online/signed-in
-            var uploadedToCloud = 0
-            var queuedForCloud = 0
-            if (uploadRestoredFilesToCloud && restoredDocFiles.isNotEmpty()) {
-                onProgress(
-                    BackupOperationProgress(
-                        phase = BackupProgressPhase.UPLOADING_TO_CLOUD,
-                        completedItems = 0,
-                        totalItems = restoredDocFiles.size,
-                        message = "Syncing restored attachments to Firebase Storage…"
-                    )
-                )
+            // 4. Queue Firestore metadata sync for restored documents (attachments remain local-only)
+            if (restoredDocFiles.isNotEmpty()) {
                 val allDocs = db.documentNotificationSyncDao().getDocuments(landlordId)
-                val candidates = allDocs.filter { doc ->
-                    restoredDocFiles.containsKey(doc.documentId) && doc.uploadStatus != "UPLOADED"
-                }
-                candidates.forEachIndexed { idx, doc ->
-                    onProgress(
-                        BackupOperationProgress(
-                            phase = BackupProgressPhase.UPLOADING_TO_CLOUD,
-                            completedItems = idx,
-                            totalItems = candidates.size.coerceAtLeast(1),
-                            message = "Uploading ${doc.fileName} to cloud storage…"
-                        )
-                    )
+                for (doc in allDocs.filter { restoredDocFiles.containsKey(it.documentId) }) {
                     val localFile = restoredDocFiles[doc.documentId]
-                    val uploadRes = storageService.uploadLocalDocument(
-                        doc.copy(storagePath = localFile?.absolutePath ?: doc.storagePath)
+                    val normalized = doc.copy(
+                        storagePath = localFile?.absolutePath ?: doc.storagePath,
+                        uploadStatus = "LOCAL_ONLY"
                     )
-                    uploadRes.onSuccess { cloudPath ->
-                        if (localFile != null) {
-                            AttachmentStorageManager.indexDocumentLocalFile(context, doc.documentId, localFile, cloudPath)
-                        }
-                        db.documentNotificationSyncDao().upsertDocument(
-                            doc.copy(storagePath = cloudPath, uploadStatus = "UPLOADED")
-                        )
-                        enqueueDocSync(landlordId, doc.copy(storagePath = cloudPath, uploadStatus = "UPLOADED"))
-                        uploadedToCloud++
-                    }.onFailure {
-                        db.documentNotificationSyncDao().upsertDocument(doc.copy(uploadStatus = "PENDING_UPLOAD"))
-                        enqueueDocSync(landlordId, doc.copy(uploadStatus = "PENDING_UPLOAD"))
-                        queuedForCloud++
-                    }
+                    db.documentNotificationSyncDao().upsertDocument(normalized)
+                    enqueueDocSync(landlordId, normalized)
                 }
             }
 
-            // 5. Verify restored DB counts
+            // 5. Verify restored DB counts & financial reconciliation integrity
             val verifiedInDb = verifyRestoredCountsInDb(landlordId, backupRoot, mode)
+            val reconciliation = buildLocalReconciliationReport(landlordId)
             val totalRestored = restoredCounts.totalCoreRecords
 
             onProgress(
@@ -1039,10 +1008,11 @@ class BackupZipManager(
                     attachmentsRestored = restoredDocFiles.size + restoredPropPhotoFiles.size +
                         restoredTenantPhotoFiles.size + (if (restoredLandlordPhotoFile != null) 1 else 0) +
                         restoredReceiptPdfFiles.size,
-                    attachmentsUploadedToCloud = uploadedToCloud,
-                    attachmentsQueuedForCloud = queuedForCloud,
+                    attachmentsUploadedToCloud = 0,
+                    attachmentsQueuedForCloud = 0,
                     missingOrFailedAttachments = missingOrFailed,
-                    verifiedInDatabase = verifiedInDb
+                    verifiedInDatabase = verifiedInDb,
+                    reconciliationReport = reconciliation
                 )
             )
         } catch (e: Exception) {
@@ -1059,15 +1029,14 @@ class BackupZipManager(
     }
 
     /**
-     * Restores from a legacy JSON backup file, recovering any attachments present locally or in
-     * Firebase Storage, and explicitly listing unrecoverable attachments instead of hiding losses.
+     * Restores from a legacy JSON backup file, recovering any attachments present locally
+     * and explicitly listing unrecoverable attachments instead of hiding losses.
      */
     suspend fun restoreFromLegacyJson(
         landlordId: String,
         jsonText: String,
         mode: RestoreMode,
         confirmOverwrite: Boolean,
-        uploadRestoredFilesToCloud: Boolean = true,
         onReconcileReminders: suspend () -> Unit = {},
         onProgress: (BackupOperationProgress) -> Unit = {}
     ): Result<CompleteRestoreReport> {
@@ -1092,7 +1061,7 @@ class BackupZipManager(
                     phase = BackupProgressPhase.EXTRACTING_ATTACHMENTS,
                     completedItems = 0,
                     totalItems = 1,
-                    message = "Checking local & cloud attachment availability for legacy JSON backup…"
+                    message = "Checking local attachment availability for legacy JSON backup…"
                 )
             )
 
@@ -1118,35 +1087,18 @@ class BackupZipManager(
                     mimeType = mimeType,
                     fileSize = d.optLong("fileSize", 0L),
                     uploadedAt = d.optLong("uploadedAt", System.currentTimeMillis()),
-                    uploadStatus = d.optString("uploadStatus", "LOCAL_ONLY")
+                    uploadStatus = "LOCAL_ONLY"
                 )
                 val localFile = AttachmentStorageManager.findReadableLocalFileForDocument(context, dummyDoc)
                 if (localFile != null) {
                     recoveredDocFiles[docId] = localFile
                 } else {
-                    val cloudCandidate = storagePath.takeIf { it.startsWith("landlords/$landlordId/") }
-                        ?: storageService.expectedCloudPathForDocument(landlordId, docId, docType, fileName)
-                    val cloudBytes = storageService.downloadCloudBytes(landlordId, cloudCandidate).getOrNull()
-                    if (cloudBytes != null && cloudBytes.isNotEmpty()) {
-                        val persisted = AttachmentStorageManager.persistDocumentBytes(
-                            context = context,
-                            documentId = docId,
-                            fileName = fileName,
-                            bytes = cloudBytes,
-                            mimeType = mimeType,
-                            cloudPath = cloudCandidate
-                        )
-                        if (persisted != null) {
-                            recoveredDocFiles[docId] = persisted.file
-                        }
-                    } else {
-                        missingOrFailed += MissingAttachmentReport(
-                            attachmentId = docId,
-                            fileName = fileName,
-                            category = folderForDocumentType(docType),
-                            reason = "Legacy JSON backup contains metadata only; binary was not found locally or in Firebase Storage."
-                        )
-                    }
+                    missingOrFailed += MissingAttachmentReport(
+                        attachmentId = docId,
+                        fileName = fileName,
+                        category = folderForDocumentType(docType),
+                        reason = "Legacy JSON backup contains metadata only; binary was not found in local storage."
+                    )
                 }
             }
 
@@ -1159,20 +1111,6 @@ class BackupZipManager(
                 val local = AttachmentStorageManager.findReadableLocalFileForPath(context, photoPath, "property", propId)
                 if (local != null) {
                     recoveredPropPhotoFiles[propId] = local
-                } else if (photoPath.startsWith("landlords/$landlordId/")) {
-                    val bytes = storageService.downloadCloudBytes(landlordId, photoPath).getOrNull()
-                    if (bytes != null) {
-                        AttachmentStorageManager.persistEntityPhotoBytes(
-                            context, "property", propId, "${propId}.jpg", bytes, "image/jpeg", photoPath
-                        )?.let { recoveredPropPhotoFiles[propId] = it }
-                    } else {
-                        missingOrFailed += MissingAttachmentReport(
-                            attachmentId = "prop_photo_$propId",
-                            fileName = photoPath.substringAfterLast('/'),
-                            category = "properties",
-                            reason = "Property photo referenced in legacy JSON could not be recovered locally or from cloud."
-                        )
-                    }
                 } else {
                     missingOrFailed += MissingAttachmentReport(
                         attachmentId = "prop_photo_$propId",
@@ -1191,20 +1129,6 @@ class BackupZipManager(
                 val local = AttachmentStorageManager.findReadableLocalFileForPath(context, photoPath, "tenant", tenantId)
                 if (local != null) {
                     recoveredTenantPhotoFiles[tenantId] = local
-                } else if (photoPath.startsWith("landlords/$landlordId/")) {
-                    val bytes = storageService.downloadCloudBytes(landlordId, photoPath).getOrNull()
-                    if (bytes != null) {
-                        AttachmentStorageManager.persistEntityPhotoBytes(
-                            context, "tenant", tenantId, "${tenantId}.jpg", bytes, "image/jpeg", photoPath
-                        )?.let { recoveredTenantPhotoFiles[tenantId] = it }
-                    } else {
-                        missingOrFailed += MissingAttachmentReport(
-                            attachmentId = "tenant_photo_$tenantId",
-                            fileName = photoPath.substringAfterLast('/'),
-                            category = "tenant_photos",
-                            reason = "Tenant photo referenced in legacy JSON could not be recovered locally or from cloud."
-                        )
-                    }
                 } else {
                     missingOrFailed += MissingAttachmentReport(
                         attachmentId = "tenant_photo_$tenantId",
@@ -1237,33 +1161,8 @@ class BackupZipManager(
 
             onReconcileReminders()
 
-            var uploaded = 0
-            var queued = 0
-            if (uploadRestoredFilesToCloud && recoveredDocFiles.isNotEmpty()) {
-                val allDocs = db.documentNotificationSyncDao().getDocuments(landlordId)
-                for (doc in allDocs.filter { recoveredDocFiles.containsKey(it.documentId) }) {
-                    val file = recoveredDocFiles[doc.documentId] ?: continue
-                    val res = storageService.uploadLocalDocument(
-                        landlordId = landlordId,
-                        documentId = doc.documentId,
-                        documentType = doc.documentType,
-                        fileName = doc.fileName,
-                        localUriOrPath = file.absolutePath,
-                        mimeType = doc.mimeType
-                    )
-                    res.onSuccess { cloudPath ->
-                        AttachmentStorageManager.indexDocumentLocalFile(context, doc.documentId, file, cloudPath)
-                        db.documentNotificationSyncDao().upsertDocument(
-                            doc.copy(storagePath = cloudPath, uploadStatus = "UPLOADED")
-                        )
-                        uploaded++
-                    }.onFailure {
-                        queued++
-                    }
-                }
-            }
-
             val verifiedInDb = verifyRestoredCountsInDb(landlordId, root, mode)
+            val reconciliation = buildLocalReconciliationReport(landlordId)
             val expectedCount = docsArr.length() + recoveredPropPhotoFiles.size + recoveredTenantPhotoFiles.size
 
             onProgress(
@@ -1283,10 +1182,11 @@ class BackupZipManager(
                     totalRestoredRecords = restoredCounts.totalCoreRecords,
                     attachmentsExpected = expectedCount,
                     attachmentsRestored = recoveredDocFiles.size + recoveredPropPhotoFiles.size + recoveredTenantPhotoFiles.size,
-                    attachmentsUploadedToCloud = uploaded,
-                    attachmentsQueuedForCloud = queued,
+                    attachmentsUploadedToCloud = 0,
+                    attachmentsQueuedForCloud = 0,
                     missingOrFailedAttachments = missingOrFailed,
-                    verifiedInDatabase = verifiedInDb
+                    verifiedInDatabase = verifiedInDb,
+                    reconciliationReport = reconciliation
                 )
             )
         } catch (e: Exception) {
@@ -1607,6 +1507,21 @@ class BackupZipManager(
                 }
             }
 
+            // Identify tenants that have active restored payments so newly created bills on Firestore
+            // start in clean pre-payment state and receive exact balances atomically as each restored
+            // payment + allocation syncs chronologically.
+            val paymentsArr = root.optJSONArray("payments") ?: JSONArray()
+            val tenantsWithRestoredPayments = HashSet<String>()
+            for (i in 0 until paymentsArr.length()) {
+                val pObj = paymentsArr.getJSONObject(i)
+                val pStatus = pObj.optString("paymentStatus", "ACCEPTED")
+                if (!pStatus.equals("REVERSED", ignoreCase = true) &&
+                    !pStatus.equals("REJECTED", ignoreCase = true)
+                ) {
+                    tenantsWithRestoredPayments.add(pObj.getString("tenantId"))
+                }
+            }
+
             // 8. Bills
             var billCount = 0
             val billsArr = root.optJSONArray("bills") ?: JSONArray()
@@ -1644,6 +1559,10 @@ class BackupZipManager(
                         updatedAt = b.optLong("updatedAt", System.currentTimeMillis())
                     )
                     db.billingPaymentDao().upsertBill(entity)
+                    val replayPaymentsOnCloud = entity.tenantId in tenantsWithRestoredPayments
+                    val cloudInitialPaid = if (replayPaymentsOnCloud) 0L else entity.totalPaidPaise
+                    val cloudInitialRemaining = if (replayPaymentsOnCloud) entity.totalPayablePaise else entity.remainingAmountPaise
+                    val cloudInitialStatus = if (replayPaymentsOnCloud) "NOT_PAID" else entity.status
                     enqueueSyncInTx(landlordId, "BILL", id, "CREATE", JSONObject().apply {
                         put("billNumber", entity.billNumber)
                         put("propertyId", entity.propertyId)
@@ -1658,9 +1577,10 @@ class BackupZipManager(
                         put("previousOutstandingPaise", entity.previousOutstandingPaise)
                         put("totalCurrentChargesPaise", entity.totalCurrentChargesPaise)
                         put("totalPayablePaise", entity.totalPayablePaise)
-                        put("totalPaidPaise", entity.totalPaidPaise)
-                        put("remainingAmountPaise", entity.remainingAmountPaise)
-                        put("status", entity.status)
+                        put("totalPaidPaise", cloudInitialPaid)
+                        put("remainingAmountPaise", cloudInitialRemaining)
+                        put("status", cloudInitialStatus)
+                        if (entity.calculationSnapshot != null) put("calculationSnapshot", entity.calculationSnapshot)
                         put("correctionVersion", entity.correctionVersion)
                     })
                     billCount++
@@ -1676,19 +1596,27 @@ class BackupZipManager(
                 val li = lineItemsArr.getJSONObject(i)
                 val id = li.getString("lineItemId")
                 if (existingLineItemIds.add(id) || mode == RestoreMode.OVERWRITE_EXISTING) {
-                    newLineItems.add(
-                        BillLineItemEntity(
-                            lineItemId = id,
-                            landlordId = landlordId,
-                            billId = li.getString("billId"),
-                            itemType = li.getString("itemType"),
-                            description = li.getString("description"),
-                            quantity = li.optLong("quantity", 1L),
-                            unitRatePaise = li.optLong("unitRatePaise", 0L),
-                            amountPaise = li.getLong("amountPaise"),
-                            referenceId = li.optString("referenceId").ifBlank { null }
-                        )
+                    val entity = BillLineItemEntity(
+                        lineItemId = id,
+                        landlordId = landlordId,
+                        billId = li.getString("billId"),
+                        itemType = li.getString("itemType"),
+                        description = li.getString("description"),
+                        quantity = li.optLong("quantity", 1L),
+                        unitRatePaise = li.optLong("unitRatePaise", 0L),
+                        amountPaise = li.getLong("amountPaise"),
+                        referenceId = li.optString("referenceId").ifBlank { null }
                     )
+                    newLineItems.add(entity)
+                    enqueueSyncInTx(landlordId, "BILL_LINE_ITEM", id, "CREATE", JSONObject().apply {
+                        put("billId", entity.billId)
+                        put("itemType", entity.itemType)
+                        put("description", entity.description)
+                        put("quantity", entity.quantity)
+                        put("unitRatePaise", entity.unitRatePaise)
+                        put("amountPaise", entity.amountPaise)
+                        if (entity.referenceId != null) put("referenceId", entity.referenceId)
+                    })
                     lineItemCount++
                 }
             }
@@ -1696,11 +1624,16 @@ class BackupZipManager(
                 db.billingPaymentDao().upsertLineItems(newLineItems)
             }
 
-            // 10. Payments
+            // 10. Payments (sorted chronologically so historical payments replay oldest-first)
             var paymentCount = 0
-            val paymentsArr = root.optJSONArray("payments") ?: JSONArray()
-            for (i in 0 until paymentsArr.length()) {
-                val p = paymentsArr.getJSONObject(i)
+            val sortedPaymentObjects = (0 until paymentsArr.length())
+                .map { paymentsArr.getJSONObject(it) }
+                .sortedWith(
+                    compareBy<JSONObject> { it.optString("paymentDate", "") }
+                        .thenBy { it.optLong("createdAt", 0L) }
+                        .thenBy { it.optString("paymentId", "") }
+                )
+            for (p in sortedPaymentObjects) {
                 val id = p.getString("paymentId")
                 val idempotencyKey = p.optString("idempotencyKey").ifBlank { "restored_$id" }
                 val existsById = db.billingPaymentDao().getPayment(landlordId, id) != null
@@ -1720,8 +1653,9 @@ class BackupZipManager(
                         transactionReference = p.optString("transactionReference").ifBlank { null },
                         notes = p.optString("notes").ifBlank { null },
                         proofDocumentId = p.optString("proofDocumentId").ifBlank { null },
-                        syncStatus = p.optString("syncStatus", "PENDING_SYNC").ifBlank { "PENDING_SYNC" },
-                        paymentStatus = p.optString("paymentStatus", "ACCEPTED"),
+                        // Always start PENDING_SYNC until Firestore explicitly confirms persistence
+                        syncStatus = "PENDING_SYNC",
+                        paymentStatus = p.optString("paymentStatus", "ACCEPTED").ifBlank { "ACCEPTED" },
                         receiptId = p.optString("receiptId").ifBlank { null },
                         idempotencyKey = idempotencyKey,
                         createdAt = p.optLong("createdAt", System.currentTimeMillis())
@@ -1737,16 +1671,19 @@ class BackupZipManager(
                         put("paymentDate", entity.paymentDate)
                         put("recordedAt", entity.recordedAt)
                         if (entity.transactionReference != null) put("transactionReference", entity.transactionReference)
+                        if (entity.notes != null) put("notes", entity.notes)
                         if (entity.proofDocumentId != null) put("proofDocumentId", entity.proofDocumentId)
+                        put("syncStatus", "PENDING_SYNC")
                         put("paymentStatus", entity.paymentStatus)
                         if (entity.receiptId != null) put("receiptId", entity.receiptId)
                         put("idempotencyKey", entity.idempotencyKey)
+                        put("isRestored", true)
                     })
                     paymentCount++
                 }
             }
 
-            // 11. Payment Allocations
+            // 11. Payment Allocations (preserved with original allocationIds & enqueued for Firestore sync)
             var allocCount = 0
             val existingAllocIds = db.billingPaymentDao().getAllocations(landlordId).map { it.allocationId }.toHashSet()
             val allocsArr = root.optJSONArray("paymentAllocations") ?: JSONArray()
@@ -1755,16 +1692,20 @@ class BackupZipManager(
                 val a = allocsArr.getJSONObject(i)
                 val id = a.getString("allocationId")
                 if (existingAllocIds.add(id) || mode == RestoreMode.OVERWRITE_EXISTING) {
-                    newAllocs.add(
-                        PaymentAllocationEntity(
-                            allocationId = id,
-                            landlordId = landlordId,
-                            paymentId = a.getString("paymentId"),
-                            originalBillId = a.getString("originalBillId"),
-                            allocatedAmountPaise = a.getLong("allocatedAmountPaise"),
-                            createdAt = a.optLong("createdAt", System.currentTimeMillis())
-                        )
+                    val entity = PaymentAllocationEntity(
+                        allocationId = id,
+                        landlordId = landlordId,
+                        paymentId = a.getString("paymentId"),
+                        originalBillId = a.getString("originalBillId"),
+                        allocatedAmountPaise = a.getLong("allocatedAmountPaise"),
+                        createdAt = a.optLong("createdAt", System.currentTimeMillis())
                     )
+                    newAllocs.add(entity)
+                    enqueueSyncInTx(landlordId, "PAYMENT_ALLOCATION", id, "CREATE", JSONObject().apply {
+                        put("paymentId", entity.paymentId)
+                        put("originalBillId", entity.originalBillId)
+                        put("allocatedAmountPaise", entity.allocatedAmountPaise)
+                    })
                     allocCount++
                 }
             }
@@ -1859,7 +1800,7 @@ class BackupZipManager(
                     existingDocIds.add(id)
                     val resolvedPath = restoredFile?.absolutePath ?: doc.optString("storagePath")
                     val resolvedSize = restoredFile?.length() ?: doc.optLong("fileSize", 0L)
-                    val resolvedStatus = if (restoredFile != null) "PENDING_UPLOAD" else doc.optString("uploadStatus", "LOCAL_ONLY")
+                    val resolvedStatus = "LOCAL_ONLY"
                     val entity = DocumentEntity(
                         documentId = id,
                         landlordId = landlordId,
@@ -1893,12 +1834,14 @@ class BackupZipManager(
                 }
             }
 
-            // 15. Notifications
+            // 15. Notifications (strictly filter to the 4 permitted types)
             var notifCount = 0
             val existingNotifIds = db.documentNotificationSyncDao().getNotifications(landlordId).map { it.notificationId }.toHashSet()
             val notifsArr = root.optJSONArray("notifications") ?: JSONArray()
             for (i in 0 until notifsArr.length()) {
                 val n = notifsArr.getJSONObject(i)
+                val type = n.optString("notificationType", "")
+                if (!NotificationTypes.isAllowed(type)) continue
                 val id = n.getString("notificationId")
                 if (existingNotifIds.add(id) || mode == RestoreMode.OVERWRITE_EXISTING) {
                     db.documentNotificationSyncDao().upsertNotification(
@@ -1907,10 +1850,19 @@ class BackupZipManager(
                             landlordId = landlordId,
                             title = n.getString("title"),
                             message = n.getString("message"),
-                            notificationType = n.optString("notificationType", "BACKUP_SYNC"),
+                            notificationType = type,
                             relatedEntityId = n.optString("relatedEntityId").ifBlank { null },
                             isRead = n.optBoolean("isRead", false),
-                            createdAt = n.optLong("createdAt", System.currentTimeMillis())
+                            createdAt = n.optLong("createdAt", System.currentTimeMillis()),
+                            relatedEntityType = n.optString("relatedEntityType").ifBlank { null },
+                            propertyId = n.optString("propertyId").ifBlank { null },
+                            unitId = n.optString("unitId").ifBlank { null },
+                            tenantId = n.optString("tenantId").ifBlank { null },
+                            tenancyId = n.optString("tenancyId").ifBlank { null },
+                            billId = n.optString("billId").ifBlank { null },
+                            paymentId = n.optString("paymentId").ifBlank { null },
+                            billingPeriod = n.optString("billingPeriod").ifBlank { null },
+                            isResolved = n.optBoolean("isResolved", false)
                         )
                     )
                     notifCount++
@@ -1979,18 +1931,7 @@ class BackupZipManager(
                 }
             }
 
-            // Record restore audit log & notification
-            val summaryText = "Restored $propCount properties, $unitCount units, $tenantCount tenants, $billCount bills, $paymentCount payments, $docCount documents (${mode.name})."
-            db.documentNotificationSyncDao().upsertNotification(
-                NotificationEntity(
-                    notificationId = "ntf_${UUID.randomUUID().toString().replace("-", "").take(16)}",
-                    landlordId = landlordId,
-                    title = "Backup Restored",
-                    message = summaryText,
-                    notificationType = "BACKUP_SYNC",
-                    createdAt = System.currentTimeMillis()
-                )
-            )
+            // Record restore audit log only (backup/restore must not emit in-app notifications)
             db.documentNotificationSyncDao().insertAuditLog(
                 AuditLogEntity(
                     auditId = "aud_${UUID.randomUUID().toString().replace("-", "").take(16)}",
@@ -2036,6 +1977,21 @@ class BackupZipManager(
         return counts
     }
 
+    private suspend fun buildLocalReconciliationReport(landlordId: String): BackupReconciliationReport {
+        val tenants = db.tenantTenancyDao().getTenants(landlordId)
+        val bills = db.billingPaymentDao().getBills(landlordId)
+        val payments = db.billingPaymentDao().getPayments(landlordId)
+        val allocations = db.billingPaymentDao().getAllocations(landlordId)
+        val syncQueue = db.documentNotificationSyncDao().getAllSyncQueueItems(landlordId)
+        return SyncReconciliationEngine.verifyLocalFinancialIntegrity(
+            tenants = tenants,
+            bills = bills,
+            payments = payments,
+            allocations = allocations,
+            syncQueue = syncQueue
+        )
+    }
+
     private suspend fun verifyRestoredCountsInDb(
         landlordId: String,
         root: JSONObject,
@@ -2046,25 +2002,29 @@ class BackupZipManager(
         val expectedTenants = root.optJSONArray("tenants")?.length() ?: 0
         val expectedBills = root.optJSONArray("bills")?.length() ?: 0
         val expectedPayments = root.optJSONArray("payments")?.length() ?: 0
+        val expectedAllocations = root.optJSONArray("paymentAllocations")?.length() ?: 0
 
         val actualProps = db.propertyUnitDao().getProperties(landlordId).size
         val actualUnits = db.propertyUnitDao().getAllUnits(landlordId).size
         val actualTenants = db.tenantTenancyDao().getTenants(landlordId).size
         val actualBills = db.billingPaymentDao().getBills(landlordId).size
         val actualPayments = db.billingPaymentDao().getPayments(landlordId).size
+        val actualAllocations = db.billingPaymentDao().getAllocations(landlordId).size
 
         return if (mode == RestoreMode.OVERWRITE_EXISTING) {
             actualProps == expectedProps &&
                 actualUnits == expectedUnits &&
                 actualTenants == expectedTenants &&
                 actualBills == expectedBills &&
-                actualPayments == expectedPayments
+                actualPayments == expectedPayments &&
+                actualAllocations == expectedAllocations
         } else {
             actualProps >= expectedProps &&
                 actualUnits >= expectedUnits &&
                 actualTenants >= expectedTenants &&
                 actualBills >= expectedBills &&
-                actualPayments >= expectedPayments
+                actualPayments >= expectedPayments &&
+                actualAllocations >= expectedAllocations
         }
     }
 
@@ -2089,6 +2049,14 @@ class BackupZipManager(
         db.documentNotificationSyncDao().clearSyncQueue(landlordId)
     }
 
+    private var lastQueuedTimestampMs: Long = 0L
+
+    private fun nextMonotonicSyncTimestamp(): Long {
+        val now = System.currentTimeMillis()
+        lastQueuedTimestampMs = if (now > lastQueuedTimestampMs) now else lastQueuedTimestampMs + 1L
+        return lastQueuedTimestampMs
+    }
+
     private suspend fun enqueueSyncInTx(
         landlordId: String,
         entityType: String,
@@ -2104,7 +2072,7 @@ class BackupZipManager(
                 entityId = entityId,
                 operationType = opType,
                 payload = payload.toString(),
-                createdAt = System.currentTimeMillis(),
+                createdAt = nextMonotonicSyncTimestamp(),
                 retryCount = 0,
                 syncStatus = "PENDING_SYNC"
             )
@@ -2286,31 +2254,6 @@ class BackupZipManager(
             val directBytes = AttachmentStorageManager.readBytesFromLocalUriOrPath(context, raw)
             if (directBytes != null && directBytes.isNotEmpty()) {
                 return directBytes to AttachmentStorageManager.inferMimeType(candidate.fileName, candidate.mimeType)
-            }
-        }
-
-        // Try Firebase Storage fallback if cloud path is available
-        val cloudPath = candidate.cloudPath ?: if (candidate.docEntity != null && candidate.docEntity.uploadStatus == "UPLOADED") {
-            storageService.expectedCloudPathForDocument(
-                landlordId, candidate.docEntity.documentId, candidate.docEntity.documentType, candidate.docEntity.fileName
-            )
-        } else null
-
-        if (!cloudPath.isNullOrBlank()) {
-            val cloudBytes = storageService.downloadCloudBytes(landlordId, cloudPath).getOrNull()
-            if (cloudBytes != null && cloudBytes.isNotEmpty()) {
-                // Cache locally too so future operations have local access
-                if (candidate.docEntity != null) {
-                    AttachmentStorageManager.persistDocumentBytes(
-                        context = context,
-                        documentId = candidate.docEntity.documentId,
-                        fileName = candidate.docEntity.fileName,
-                        bytes = cloudBytes,
-                        mimeType = candidate.mimeType,
-                        cloudPath = cloudPath
-                    )
-                }
-                return cloudBytes to AttachmentStorageManager.inferMimeType(candidate.fileName, candidate.mimeType)
             }
         }
 
@@ -2819,14 +2762,23 @@ class BackupZipManager(
         root.put("documents", docsArr)
 
         val notifsArr = JSONArray()
-        notifications.forEach { n ->
+        notifications.filter { NotificationTypes.isAllowed(it.notificationType) }.forEach { n ->
             notifsArr.put(JSONObject().apply {
                 put("notificationId", n.notificationId)
                 put("title", n.title)
                 put("message", n.message)
                 put("notificationType", n.notificationType)
                 if (n.relatedEntityId != null) put("relatedEntityId", n.relatedEntityId)
+                if (n.relatedEntityType != null) put("relatedEntityType", n.relatedEntityType)
+                if (n.propertyId != null) put("propertyId", n.propertyId)
+                if (n.unitId != null) put("unitId", n.unitId)
+                if (n.tenantId != null) put("tenantId", n.tenantId)
+                if (n.tenancyId != null) put("tenancyId", n.tenancyId)
+                if (n.billId != null) put("billId", n.billId)
+                if (n.paymentId != null) put("paymentId", n.paymentId)
+                if (n.billingPeriod != null) put("billingPeriod", n.billingPeriod)
                 put("isRead", n.isRead)
+                put("isResolved", n.isResolved)
                 put("createdAt", n.createdAt)
             })
         }
