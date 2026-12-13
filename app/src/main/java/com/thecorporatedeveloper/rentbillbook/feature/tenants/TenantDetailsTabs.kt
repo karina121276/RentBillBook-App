@@ -165,6 +165,26 @@ object TenantDetailsFilters {
             )
     }
 
+    /**
+     * Filters electricity readings across all tenancies belonging to a tenant (multi-room safe).
+     */
+    fun readingsForTenant(
+        state: RentBillBookUiState,
+        tenantId: String
+    ): List<MeterReadingEntity> {
+        val tenancyIds = state.tenancies
+            .filter { it.tenantId == tenantId }
+            .map { it.tenancyId }
+            .toSet()
+        if (tenancyIds.isEmpty()) return emptyList()
+        return state.meterReadings
+            .filter { it.tenancyId in tenancyIds }
+            .sortedWith(
+                compareByDescending<MeterReadingEntity> { it.readingDate }
+                    .thenByDescending { it.createdAt }
+            )
+    }
+
     fun documentsForTenant(
         state: RentBillBookUiState,
         tenantId: String
@@ -322,11 +342,16 @@ internal fun TenantBillsTabContent(
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = DateUtils.formatMonthLabel(bill.billingPeriodStart.take(7), locale = appLocale),
+                                text = DateUtils.formatBillPeriodSummaryLabel(
+                                    billingPeriodStart = bill.billingPeriodStart,
+                                    billingPeriodEnd = bill.billingPeriodEnd,
+                                    fallbackDateIso = bill.billDate,
+                                    locale = appLocale
+                                ),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = NavyPrimary,
                                 fontWeight = FontWeight.Bold,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
@@ -681,7 +706,12 @@ internal fun TenantElectricityTabContent(
             val propName = propsById[reading.propertyId]?.propertyName ?: fallbackProperty
             val unitName = unitsById[reading.unitId]?.unitName ?: fallbackUnit
             val photoDoc = reading.photoDocumentId?.let { docsById[it] }
-            val periodMonthLabel = DateUtils.formatMonthLabel((reading.billingPeriodStart ?: reading.readingDate).take(7), locale = appLocale)
+            val periodMonthLabel = DateUtils.formatBillPeriodSummaryLabel(
+                billingPeriodStart = reading.billingPeriodStart,
+                billingPeriodEnd = reading.billingPeriodEnd,
+                fallbackDateIso = reading.readingDate,
+                locale = appLocale
+            )
 
         Box(
             modifier = Modifier
@@ -722,7 +752,7 @@ internal fun TenantElectricityTabContent(
                                 style = MaterialTheme.typography.titleMedium,
                                 color = NavyPrimary,
                                 fontWeight = FontWeight.Bold,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(

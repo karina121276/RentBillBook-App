@@ -25,17 +25,21 @@ import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbErrorState
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.ShimmerDetailScreen
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CurrencyRupee
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MeetingRoom
+import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Speed
@@ -52,7 +56,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,13 +78,16 @@ import com.thecorporatedeveloper.rentbillbook.core.common.DateUtils
 import com.thecorporatedeveloper.rentbillbook.core.common.LocalAppLocale
 import com.thecorporatedeveloper.rentbillbook.core.common.MoneyFormatter
 import com.thecorporatedeveloper.rentbillbook.core.common.localizedLabel
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.EntityDeleteArchiveDialog
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbEmptyState
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbGradientPillButton
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbTopBar
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RoomInteriorHeroArtwork
+import com.thecorporatedeveloper.rentbillbook.domain.model.EntityDeleteImpact
 import com.thecorporatedeveloper.rentbillbook.domain.model.UnitType
 import com.thecorporatedeveloper.rentbillbook.domain.usecase.BillingEngine
 import com.thecorporatedeveloper.rentbillbook.feature.main.RentBillBookUiState
+import com.thecorporatedeveloper.rentbillbook.feature.main.RentBillBookViewModel
 import com.thecorporatedeveloper.rentbillbook.feature.tenants.TenantAvatar
 import com.thecorporatedeveloper.rentbillbook.ui.theme.BorderSubtle
 import com.thecorporatedeveloper.rentbillbook.ui.theme.BrandBlue
@@ -107,13 +118,20 @@ import com.thecorporatedeveloper.rentbillbook.ui.theme.TextSecondary
 fun UnitDetailsScreen(
     unitId: String,
     state: RentBillBookUiState,
+    viewModel: RentBillBookViewModel? = null,
     onBack: () -> Unit,
     onEditUnit: (propertyId: String, unitId: String) -> Unit,
     onAssignTenant: (propertyId: String, unitId: String) -> Unit,
     onOpenTenantDetails: (tenantId: String) -> Unit,
     onEditTenancy: (tenancyId: String) -> Unit,
     onChangeUnit: (tenancyId: String) -> Unit,
-    onRecordReading: (propertyId: String, unitId: String) -> Unit
+    onRecordReading: (propertyId: String, unitId: String) -> Unit,
+    onRecordReadingAndBill: (propertyId: String, unitId: String, tenancyId: String) -> Unit = { p, u, _ -> onRecordReading(p, u) },
+    onViewBills: (propertyId: String, tenantId: String) -> Unit = { _, _ -> },
+    onViewPayments: (propertyId: String, tenantId: String) -> Unit = { _, _ -> },
+    onCorrectTenancy: (tenancyId: String) -> Unit = onChangeUnit,
+    onEndTenancy: (tenancyId: String) -> Unit = {},
+    onDeleted: () -> Unit = onBack
 ) {
     val unit = remember(state.units, unitId) { state.units.firstOrNull { it.unitId == unitId } }
     val property = remember(state.properties, unit?.propertyId) {
@@ -128,10 +146,32 @@ fun UnitDetailsScreen(
     val isOccupied = activeTenancy != null && assignedTenant != null
     val outstandingPaise = remember(state.bills, state.allocations, activeTenancy?.tenancyId) {
         if (activeTenancy == null) 0L
-        else BillingEngine.computeTenantOutstandingPaise(
+        else BillingEngine.computeTenancyOutstandingPaise(
             state.bills.filter { it.tenancyId == activeTenancy.tenancyId },
             state.allocations
         )
+    }
+    val resolvedRatePaise = remember(unit, property, activeTenancy, state.rateHistory) {
+        if (unit == null) 0L
+        else BillingEngine.resolveEffectiveRatePaise(
+            propertyId = unit.propertyId,
+            unitId = unit.unitId,
+            asOfDateIso = DateUtils.todayIso(),
+            rateHistory = state.rateHistory,
+            unitFallbackRatePaise = unit.electricityRatePaise.takeIf { it > 0L }
+                ?: activeTenancy?.electricityRatePaise
+                ?: 0L,
+            propertyDefaultRatePaise = property?.defaultElectricityRatePaise ?: 0L
+        )
+    }
+    var showDeleteDialog by remember { mutableStateOf(false) }
+    var deleteImpact by remember { mutableStateOf<EntityDeleteImpact?>(null) }
+    var isDeleting by remember { mutableStateOf(false) }
+
+    LaunchedEffect(showDeleteDialog, unit?.unitId) {
+        if (showDeleteDialog && unit != null && viewModel != null) {
+            viewModel.getUnitDeleteImpact(unit.unitId) { deleteImpact = it }
+        }
     }
 
     val backdropBrush = Brush.verticalGradient(
@@ -261,6 +301,20 @@ fun UnitDetailsScreen(
                             contentDescription = stringResource(R.string.title_edit_unit),
                             tint = NavyPrimary
                         )
+                    }
+                    if (viewModel != null) {
+                        IconButton(
+                            onClick = { showDeleteDialog = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("unit_details_delete_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Delete,
+                                contentDescription = stringResource(R.string.action_delete_archive_room),
+                                tint = StatusRed
+                            )
+                        }
                     }
                 }
 
@@ -394,7 +448,7 @@ fun UnitDetailsScreen(
                         icon = Icons.Filled.CurrencyRupee,
                         iconTint = BrandBlue,
                         label = stringResource(R.string.label_default_monthly_rent),
-                        value = MoneyFormatter.formatRupees(unit.monthlyRentPaise),
+                        value = MoneyFormatter.formatRupees(activeTenancy?.monthlyRentPaise ?: unit.monthlyRentPaise),
                         boldValue = true
                     )
                     HorizontalDivider(color = DividerLight)
@@ -404,7 +458,7 @@ fun UnitDetailsScreen(
                         label = stringResource(R.string.label_electricity_rate),
                         value = stringResource(
                             R.string.format_rate_per_unit,
-                            MoneyFormatter.formatRupees(unit.electricityRatePaise)
+                            MoneyFormatter.formatRupees(resolvedRatePaise)
                         ),
                         boldValue = true
                     )
@@ -588,7 +642,7 @@ fun UnitDetailsScreen(
                                 label = stringResource(R.string.label_electricity_rate),
                                 value = stringResource(
                                     R.string.format_rate_per_unit,
-                                    MoneyFormatter.formatRupees(activeTenancy.electricityRatePaise)
+                                    MoneyFormatter.formatRupees(resolvedRatePaise)
                                 ),
                                 boldValue = true
                             )
@@ -613,12 +667,12 @@ fun UnitDetailsScreen(
                         }
                     }
 
-                    // Bottom Action Stack matching reference
+                    // V2 Primary Action: Combined Record Reading & Generate Bill
                     RbbGradientPillButton(
-                        text = stringResource(R.string.action_open_tenant_details),
-                        icon = Icons.Filled.Badge,
-                        onClick = { onOpenTenantDetails(assignedTenant.tenantId) },
-                        testTag = "unit_details_open_tenant_btn"
+                        text = stringResource(R.string.action_record_reading_and_bill),
+                        icon = Icons.Filled.Bolt,
+                        onClick = { onRecordReadingAndBill(unit.propertyId, unit.unitId, activeTenancy.tenancyId) },
+                        testTag = "unit_details_record_reading_and_bill_btn"
                     )
 
                     Row(
@@ -626,28 +680,58 @@ fun UnitDetailsScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         UnitActionOutlinedPill(
+                            text = stringResource(R.string.action_open_tenant_details),
+                            icon = Icons.Filled.Badge,
+                            onClick = { onOpenTenantDetails(assignedTenant.tenantId) },
+                            modifier = Modifier.weight(1f),
+                            testTag = "unit_details_open_tenant_btn"
+                        )
+                        UnitActionOutlinedPill(
+                            text = stringResource(R.string.action_view_bills),
+                            icon = Icons.AutoMirrored.Filled.ReceiptLong,
+                            onClick = { onViewBills(unit.propertyId, assignedTenant.tenantId) },
+                            modifier = Modifier.weight(1f),
+                            testTag = "unit_details_view_bills_btn"
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        UnitActionOutlinedPill(
+                            text = stringResource(R.string.action_view_payments),
+                            icon = Icons.Filled.Payments,
+                            onClick = { onViewPayments(unit.propertyId, assignedTenant.tenantId) },
+                            modifier = Modifier.weight(1f),
+                            testTag = "unit_details_view_payments_btn"
+                        )
+                        UnitActionOutlinedPill(
                             text = stringResource(R.string.title_edit_tenancy),
                             icon = Icons.Filled.Edit,
                             onClick = { onEditTenancy(activeTenancy.tenancyId) },
                             modifier = Modifier.weight(1f),
                             testTag = "unit_details_edit_tenancy_btn"
                         )
-                        UnitActionOutlinedPill(
-                            text = stringResource(R.string.action_change_unit),
-                            icon = Icons.Filled.SwapHoriz,
-                            onClick = { onChangeUnit(activeTenancy.tenancyId) },
-                            modifier = Modifier.weight(1f),
-                            testTag = "unit_details_change_unit_btn"
-                        )
                     }
 
-                    if (unit.meterApplicable) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         UnitActionOutlinedPill(
-                            text = stringResource(R.string.record_reading_title),
-                            icon = Icons.Filled.Bolt,
-                            onClick = { onRecordReading(unit.propertyId, unit.unitId) },
-                            modifier = Modifier.fillMaxWidth(),
-                            testTag = "unit_details_record_reading_btn"
+                            text = stringResource(R.string.action_correct_tenancy),
+                            icon = Icons.Filled.SwapHoriz,
+                            onClick = { onCorrectTenancy(activeTenancy.tenancyId) },
+                            modifier = Modifier.weight(1f),
+                            testTag = "unit_details_correct_tenancy_btn"
+                        )
+                        UnitActionOutlinedPill(
+                            text = stringResource(R.string.action_end_tenancy),
+                            icon = Icons.AutoMirrored.Filled.ExitToApp,
+                            onClick = { onEndTenancy(activeTenancy.tenancyId) },
+                            modifier = Modifier.weight(1f),
+                            testTag = "unit_details_end_tenancy_btn"
                         )
                     }
                 }
@@ -707,6 +791,30 @@ fun UnitDetailsScreen(
                 }
             }
         }
+    }
+
+    if (showDeleteDialog && deleteImpact != null && viewModel != null) {
+        EntityDeleteArchiveDialog(
+            entityLabel = unit.unitName,
+            impact = deleteImpact!!,
+            isProcessing = isDeleting,
+            onDismiss = { if (!isDeleting) showDeleteDialog = false },
+            onConfirm = {
+                if (isDeleting) return@EntityDeleteArchiveDialog
+                isDeleting = true
+                viewModel.deleteOrArchiveUnit(unit.unitId) { res ->
+                    isDeleting = false
+                    res.onSuccess { msg ->
+                        showDeleteDialog = false
+                        viewModel.showMessage(msg)
+                        onDeleted()
+                    }.onFailure { err ->
+                        showDeleteDialog = false
+                        viewModel.showMessage(err.message ?: "Could not delete or archive room.")
+                    }
+                }
+            }
+        )
     }
 }
 

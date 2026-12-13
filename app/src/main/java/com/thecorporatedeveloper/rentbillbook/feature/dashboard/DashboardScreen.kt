@@ -158,14 +158,19 @@ fun DashboardScreen(
     onOpenNotifications: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenProperties: () -> Unit,
+    onOpenRooms: () -> Unit = onOpenProperties,
     onOpenTenants: () -> Unit = {},
     onAddProperty: () -> Unit = onOpenProperties,
+    onEditProperty: (String) -> Unit = { onOpenProperties() },
     onAddUnit: (String) -> Unit = { onOpenProperties() },
+    onBulkCreateUnits: (String?) -> Unit = {},
     onRecordReading: () -> Unit,
+    onRecordReadingAndBill: () -> Unit = onRecordReading,
     onGenerateBill: () -> Unit,
     onGenerateBulkBills: () -> Unit = onGenerateBill,
     onRecordPayment: () -> Unit,
     onAddTenant: () -> Unit,
+    onBulkAddTenants: () -> Unit = {},
     onAddTenancy: () -> Unit,
     onOpenBills: () -> Unit,
     onOpenPayments: () -> Unit = onOpenBills,
@@ -289,8 +294,11 @@ fun DashboardScreen(
         val items = mutableListOf<DashboardActivityItem>()
         scopedBills.forEach { bill ->
             val unitName = unitsById[bill.unitId]?.unitName ?: "Unit"
-            val ym = BillingEngine.billReportingYearMonth(bill)
-            val periodLabel = DateUtils.formatMonthLabel(ym)
+            val periodLabel = DateUtils.formatBillPeriodSummaryLabel(
+                billingPeriodStart = bill.billingPeriodStart,
+                billingPeriodEnd = bill.billingPeriodEnd,
+                fallbackDateIso = bill.billDate
+            )
             items.add(
                 DashboardActivityItem.BillGenerated(
                     bill = bill,
@@ -318,7 +326,11 @@ fun DashboardScreen(
             }
         scopedReadings.forEach { reading ->
             val unitName = unitsById[reading.unitId]?.unitName ?: "Unit"
-            val monthLabel = DateUtils.formatMonthLabel(reading.readingDate.take(7))
+            val monthLabel = DateUtils.formatBillPeriodSummaryLabel(
+                billingPeriodStart = reading.billingPeriodStart,
+                billingPeriodEnd = reading.billingPeriodEnd,
+                fallbackDateIso = reading.readingDate
+            )
             items.add(
                 DashboardActivityItem.ReadingRecorded(
                     reading = reading,
@@ -493,7 +505,7 @@ fun DashboardScreen(
                         iconTint = BrandBlue,
                         label = stringResource(R.string.stat_total_units),
                         value = totalUnitsCount.toString(),
-                        onClick = onOpenProperties,
+                        onClick = onOpenRooms,
                         testTag = "stat_card_units",
                         modifier = Modifier.weight(1f)
                     )
@@ -502,7 +514,7 @@ fun DashboardScreen(
                         iconTint = StatusGreen,
                         label = stringResource(R.string.stat_occupied),
                         value = occupiedUnitsCount.toString(),
-                        onClick = onOpenProperties,
+                        onClick = onOpenRooms,
                         testTag = "stat_card_occupied",
                         modifier = Modifier.weight(1f)
                     )
@@ -511,7 +523,7 @@ fun DashboardScreen(
                         iconTint = StatusOrange,
                         label = stringResource(R.string.stat_vacant),
                         value = vacantUnitsCount.toString(),
-                        onClick = onOpenProperties,
+                        onClick = onOpenRooms,
                         testTag = "stat_card_vacant",
                         modifier = Modifier.weight(1f)
                     )
@@ -534,6 +546,59 @@ fun DashboardScreen(
                     onSyncNow = onSyncNow,
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
+            }
+
+            // 4b. Property Default Electricity Rate Reminder (shown if any property has no default rate yet)
+            val propMissingRate = state.properties.firstOrNull { it.defaultElectricityRatePaise <= 0L }
+            if (propMissingRate != null) {
+                item {
+                    Surface(
+                        onClick = { onEditProperty(propMissingRate.propertyId) },
+                        shape = RoundedCornerShape(16.dp),
+                        color = SoftOrangeSurface,
+                        border = BorderStroke(1.dp, StatusOrange.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .testTag("dashboard_electricity_rate_reminder")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Bolt,
+                                contentDescription = null,
+                                tint = StatusOrange,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.reminder_set_electricity_rate_title),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = NavyPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = stringResource(
+                                        R.string.reminder_set_electricity_rate_subtitle,
+                                        propMissingRate.propertyName
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = StatusOrange
+                            )
+                        }
+                    }
+                }
             }
 
             // 5. Quick Actions (2-row x 3-column colourful grid)
@@ -600,23 +665,13 @@ fun DashboardScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         PastelQuickActionTile(
-                            icon = Icons.AutoMirrored.Filled.ReceiptLong,
+                            icon = Icons.Filled.ElectricBolt,
                             iconTint = StatusPurple,
                             containerColor = SoftPurpleSurface,
                             borderColor = StatusPurple.copy(alpha = 0.28f),
-                            label = stringResource(R.string.action_generate_bill_tile),
-                            onClick = onGenerateBill,
-                            testTag = "quick_action_bill",
-                            modifier = Modifier.weight(1f)
-                        )
-                        PastelQuickActionTile(
-                            icon = Icons.Filled.ElectricBolt,
-                            iconTint = BrandBlue,
-                            containerColor = IceBlueSurface,
-                            borderColor = BrandBlue.copy(alpha = 0.25f),
-                            label = stringResource(R.string.action_record_reading_tile),
-                            onClick = onRecordReading,
-                            testTag = "quick_action_reading",
+                            label = stringResource(R.string.action_reading_and_bill_tile),
+                            onClick = onRecordReadingAndBill,
+                            testTag = "quick_action_reading_and_bill",
                             modifier = Modifier.weight(1f)
                         )
                         PastelQuickActionTile(
@@ -627,6 +682,16 @@ fun DashboardScreen(
                             label = stringResource(R.string.action_record_payment_tile),
                             onClick = onRecordPayment,
                             testTag = "quick_action_payment",
+                            modifier = Modifier.weight(1f)
+                        )
+                        PastelQuickActionTile(
+                            icon = Icons.Filled.Apartment,
+                            iconTint = BrandBlue,
+                            containerColor = IceBlueSurface,
+                            borderColor = BrandBlue.copy(alpha = 0.25f),
+                            label = stringResource(R.string.action_create_tenancy_tile),
+                            onClick = onAddTenancy,
+                            testTag = "quick_action_create_tenancy",
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -752,11 +817,47 @@ fun DashboardScreen(
                         onClick = { showAllActionsDialog = false; onAddProperty() }
                     )
                     ShortcutActionRow(
+                        icon = Icons.Filled.DoorSliding,
+                        tint = BrandBlue,
+                        title = stringResource(R.string.action_add_unit),
+                        testTag = "quick_action_add_unit_dialog",
+                        onClick = {
+                            showAllActionsDialog = false
+                            when {
+                                effectivePropertyId != null -> onAddUnit(effectivePropertyId)
+                                state.properties.size == 1 -> onAddUnit(state.properties.first().propertyId)
+                                state.properties.isEmpty() -> onAddProperty()
+                                else -> showSelectPropertyForUnitDialog = true
+                            }
+                        }
+                    )
+                    ShortcutActionRow(
                         icon = Icons.Filled.PersonAdd,
                         tint = StatusGreen,
                         title = stringResource(R.string.add_tenant),
                         testTag = "quick_action_add_tenant",
                         onClick = { showAllActionsDialog = false; onAddTenant() }
+                    )
+                    ShortcutActionRow(
+                        icon = Icons.Filled.Groups,
+                        tint = StatusGreen,
+                        title = stringResource(R.string.bulk_add_tenants_title),
+                        testTag = "quick_action_bulk_add_tenants",
+                        onClick = { showAllActionsDialog = false; onBulkAddTenants() }
+                    )
+                    ShortcutActionRow(
+                        icon = Icons.Filled.ElectricBolt,
+                        tint = StatusPurple,
+                        title = stringResource(R.string.action_record_reading_and_bill),
+                        testTag = "quick_action_record_reading_and_bill",
+                        onClick = { showAllActionsDialog = false; onRecordReadingAndBill() }
+                    )
+                    ShortcutActionRow(
+                        icon = Icons.Filled.Payments,
+                        tint = StatusRed,
+                        title = stringResource(R.string.record_payment_title),
+                        testTag = "quick_action_record_payment",
+                        onClick = { showAllActionsDialog = false; onRecordPayment() }
                     )
                     ShortcutActionRow(
                         icon = Icons.Filled.Apartment,
@@ -766,11 +867,11 @@ fun DashboardScreen(
                         onClick = { showAllActionsDialog = false; onAddTenancy() }
                     )
                     ShortcutActionRow(
-                        icon = Icons.Filled.Description,
+                        icon = Icons.Filled.DoorSliding,
                         tint = StatusPurple,
-                        title = stringResource(R.string.title_generate_bill),
-                        testTag = "quick_action_generate_bill",
-                        onClick = { showAllActionsDialog = false; onGenerateBill() }
+                        title = stringResource(R.string.title_bulk_create_units),
+                        testTag = "quick_action_bulk_create_units",
+                        onClick = { showAllActionsDialog = false; onBulkCreateUnits(effectivePropertyId) }
                     )
                     ShortcutActionRow(
                         icon = Icons.Filled.BarChart,
@@ -778,20 +879,6 @@ fun DashboardScreen(
                         title = stringResource(R.string.action_generate_all_bills_bulk),
                         testTag = "quick_action_generate_bulk_bills",
                         onClick = { showAllActionsDialog = false; onGenerateBulkBills() }
-                    )
-                    ShortcutActionRow(
-                        icon = Icons.Filled.ElectricBolt,
-                        tint = StatusOrange,
-                        title = stringResource(R.string.title_electricity_readings),
-                        testTag = "quick_action_electricity_readings",
-                        onClick = { showAllActionsDialog = false; onOpenElectricityReadings() }
-                    )
-                    ShortcutActionRow(
-                        icon = Icons.Filled.Payments,
-                        tint = StatusRed,
-                        title = stringResource(R.string.record_payment_title),
-                        testTag = "quick_action_record_payment",
-                        onClick = { showAllActionsDialog = false; onRecordPayment() }
                     )
                     ShortcutActionRow(
                         icon = Icons.Filled.AccountBalanceWallet,

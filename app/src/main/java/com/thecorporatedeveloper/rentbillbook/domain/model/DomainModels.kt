@@ -2,6 +2,8 @@ package com.thecorporatedeveloper.rentbillbook.domain.model
 
 import com.thecorporatedeveloper.rentbillbook.core.database.BillEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.MeterReadingEntity
+import com.thecorporatedeveloper.rentbillbook.core.database.PaymentEntity
+import com.thecorporatedeveloper.rentbillbook.core.database.PropertyEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.TenancyEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.TenantEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.UnitEntity
@@ -208,3 +210,148 @@ data class FinancialReportSummary(
     val billCount: Int,
     val paymentCount: Int
 )
+
+// --- V2 DOMAIN MODELS ---
+
+data class BulkUnitPreviewRow(
+    val unitName: String,
+    val unitType: String,
+    val monthlyRentPaise: Long,
+    val electricityRatePaise: Long,
+    val isDuplicate: Boolean = false,
+    val selected: Boolean = !isDuplicate
+)
+
+data class BulkUnitCreationResult(
+    val createdUnits: List<UnitEntity>,
+    val skippedDuplicates: List<String>
+) {
+    val createdCount: Int
+        get() = createdUnits.size
+}
+
+data class CustomPeriodRentBreakdown(
+    val fullMonths: Int,
+    val extraDays: Int,
+    val daysInPartialMonth: Int,
+    val rentAmountPaise: Long,
+    val summaryLabel: String
+) {
+    val computedRentPaise: Long
+        get() = rentAmountPaise
+    val durationLabel: String
+        get() = summaryLabel
+}
+
+data class MonthlySplitReadingEntry(
+    val periodStart: String,
+    val periodEnd: String,
+    val previousReading: Long,
+    val currentReading: Long,
+    val readingDate: String
+)
+
+data class TenancyImpactSummary(
+    val tenancy: TenancyEntity,
+    val tenant: TenantEntity?,
+    val property: PropertyEntity?,
+    val unit: UnitEntity?,
+    val readingCount: Int,
+    val billCount: Int,
+    val paymentCount: Int,
+    val depositCount: Int,
+    val totalPaidPaise: Long,
+    val outstandingPaise: Long
+) {
+    val hasFinancialHistory: Boolean
+        get() = billCount > 0 || paymentCount > 0 || readingCount > 0 || depositCount > 0
+    val tenantName: String
+        get() = tenant?.fullName ?: "Unknown Tenant"
+    val propertyName: String
+        get() = property?.propertyName ?: "Unknown Property"
+    val unitName: String
+        get() = unit?.unitName ?: "Unknown Room"
+    val moveInDate: String
+        get() = tenancy.moveInDate
+    val monthlyRentPaise: Long
+        get() = tenancy.monthlyRentPaise
+    val activePaymentCount: Int
+        get() = paymentCount
+}
+
+data class EntityDeleteImpact(
+    val entityName: String,
+    val activeTenanciesCount: Int = 0,
+    val totalTenanciesCount: Int = activeTenanciesCount,
+    val unitCount: Int = 0,
+    val billCount: Int = 0,
+    val paymentCount: Int = 0,
+    val allocationCount: Int = 0,
+    val readingCount: Int = 0,
+    val depositCount: Int = 0,
+    val documentCount: Int = 0,
+    val canPermanentlyDelete: Boolean = true,
+    val canArchive: Boolean = false,
+    val blockReason: String? = null
+) {
+    val hasActiveTenancy: Boolean
+        get() = activeTenanciesCount > 0
+    val shouldArchiveInsteadOfDelete: Boolean
+        get() = false
+    val tenancyCount: Int
+        get() = maxOf(totalTenanciesCount, activeTenanciesCount)
+    val totalLinkedRecords: Int
+        get() = unitCount + tenancyCount + billCount + paymentCount + readingCount + depositCount + documentCount
+}
+
+data class LinkedPaymentWarning(
+    val payment: PaymentEntity,
+    val receiptNumber: String?,
+    val allocatedPaise: Long
+)
+
+data class BillDeleteCheckResult(
+    val canDeleteDirectly: Boolean,
+    val linkedPayments: List<LinkedPaymentWarning> = emptyList()
+)
+
+// --- V1.0.3 BULK ADD TENANTS MODELS ---
+
+data class BulkTenantRowInput(
+    val rowId: String,
+    val fullName: String,
+    val mobileNumber: String
+)
+
+enum class BulkTenantRowError {
+    NONE,
+    EMPTY_NAME,
+    EMPTY_MOBILE,
+    INVALID_MOBILE,
+    DUPLICATE_IN_BATCH,
+    DUPLICATE_EXISTING
+}
+
+data class BulkTenantValidatedRow(
+    val input: BulkTenantRowInput,
+    val trimmedName: String,
+    val normalizedPhoneKey: String,
+    val formattedMobile: String,
+    val error: BulkTenantRowError,
+    val duplicateWithName: String? = null
+) {
+    val isValid: Boolean
+        get() = error == BulkTenantRowError.NONE
+}
+
+data class BulkTenantCreationResult(
+    val createdTenants: List<TenantEntity>,
+    val rejectedRows: List<BulkTenantValidatedRow>
+) {
+    val createdCount: Int
+        get() = createdTenants.size
+    val rejectedCount: Int
+        get() = rejectedRows.size
+}
+
+

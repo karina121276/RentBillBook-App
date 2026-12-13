@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.MeetingRoom
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warning
@@ -58,6 +59,7 @@ import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Apartment
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.MeetingRoom
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -515,7 +517,7 @@ fun RbbBottomNavigationBar(
     val items = listOf(
         Triple("home", stringResource(R.string.nav_home), Icons.Filled.Home to Icons.Outlined.Home),
         Triple("properties", stringResource(R.string.nav_properties), Icons.Filled.Apartment to Icons.Outlined.Apartment),
-        Triple("tenants", stringResource(R.string.nav_tenants), Icons.Filled.People to Icons.Outlined.People),
+        Triple("rooms", stringResource(R.string.nav_rooms), Icons.Filled.MeetingRoom to Icons.Outlined.MeetingRoom),
         Triple("bills", stringResource(R.string.nav_bills), Icons.Filled.Description to Icons.Outlined.Description),
         Triple("payments", stringResource(R.string.nav_payments), Icons.Filled.AccountBalanceWallet to Icons.Outlined.AccountBalanceWallet)
     )
@@ -710,6 +712,7 @@ fun SyncStatusBanner(
     onSyncNow: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    if (!syncSummary.autoSyncEnabled) return
     var showManualSyncConfirmDialog by remember { mutableStateOf(false) }
 
     val (bg, fg, icon, label) = when (syncSummary.state) {

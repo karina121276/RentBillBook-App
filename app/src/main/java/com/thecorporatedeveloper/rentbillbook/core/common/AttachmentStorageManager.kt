@@ -523,4 +523,145 @@ object AttachmentStorageManager {
         if (path.isBlank() || path.startsWith("landlords/")) return null
         return Uri.parse(path)
     }
+
+    const val OWNER_PAYMENT_QR_PREFIX = "owner_payment_qr"
+    private const val MAX_OWNER_QR_BYTES = 10L * 1024L * 1024L
+
+    data class PersistedQrImage(
+        val file: File,
+        val fileName: String,
+        val mimeType: String,
+        val fileSizeBytes: Long,
+        val sha256: String
+    )
+
+    /**
+     * Strictly verifies PNG (`89 50 4E 47`) or JPEG (`FF D8 FF`) binary headers so only
+     * genuine PNG/JPG QR images are accepted.
+     */
+    fun detectPngOrJpegMime(bytes: ByteArray): String? {
+        if (bytes.size < 8) return null
+        val isPng = bytes[0] == 0x89.toByte() &&
+            bytes[1] == 0x50.toByte() &&
+            bytes[2] == 0x4E.toByte() &&
+            bytes[3] == 0x47.toByte() &&
+            bytes[4] == 0x0D.toByte() &&
+            bytes[5] == 0x0A.toByte() &&
+            bytes[6] == 0x1A.toByte() &&
+            bytes[7] == 0x0A.toByte()
+        if (isPng) return "image/png"
+        val isJpeg = bytes[0] == 0xFF.toByte() &&
+            bytes[1] == 0xD8.toByte() &&
+            bytes[2] == 0xFF.toByte()
+        if (isJpeg) return "image/jpeg"
+        return null
+    }
+
+    /**
+     * Persists the owner's payment QR image locally in app-private storage (never Firebase Storage).
+     * Accepts PNG and JPG/JPEG only, validates image integrity, removes stale QR files for the landlord,
+     * and returns durable file metadata including SHA-256 checksum.
+     */
+    fun persistOwnerPaymentQrFromSource(
+        context: Context,
+        landlordId: String,
+        sourceUriOrPath: String
+    ): Result<PersistedQrImage> {
+        val rawBytes = readBytesFromLocalUriOrPath(context, sourceUriOrPath)
+            ?: return Result.failure(IllegalArgumentException("Unable to read selected QR image."))
+        return persistOwnerPaymentQrBytes(
+            context = context,
+            landlordId = landlordId,
+            bytes = rawBytes
+        )
+    }
+
+    fun persistOwnerPaymentQrBytes(
+        context: Context,
+        landlordId: String,
+        bytes: ByteArray
+    ): Result<PersistedQrImage> {
+        if (bytes.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Selected QR image file is empty."))
+        }
+        if (bytes.size.toLong() > MAX_OWNER_QR_BYTES) {
+            return Result.failure(IllegalArgumentException("QR image must be 10 MB or smaller."))
+        }
+        val detectedMime = detectPngOrJpegMime(bytes)
+            ?: return Result.failure(IllegalArgumentException("Only PNG and JPG QR images are supported."))
+        val ext = if (detectedMime == "image/png") "png" else "jpg"
+        val safeId = sanitizeFileName(landlordId, "owner")
+        val targetFileName = "${OWNER_PAYMENT_QR_PREFIX}_${safeId}.$ext"
+        val destFile = File(photosDir(context), targetFileName)
+
+        // Remove any previous QR files with a different extension (e.g. replacing .jpg with .png)
+        deleteOwnerPaymentQrFiles(context, landlordId, keepFile = destFile)
+
+        return try {
+            destFile.outputStream().use { it.write(bytes) }
+            if (!destFile.exists() || destFile.length() <= 0L) {
+                Result.failure(IllegalStateException("Failed to save QR image locally."))
+            } else {
+                Result.success(
+                    PersistedQrImage(
+                        file = destFile,
+                        fileName = targetFileName,
+                        mimeType = detectedMime,
+                        fileSizeBytes = destFile.length(),
+                        sha256 = sha256Hex(bytes)
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun findOwnerPaymentQrFile(
+        context: Context,
+        landlordId: String,
+        storedPath: String?
+    ): File? {
+        if (!storedPath.isNullOrBlank()) {
+            val direct = resolveDirectLocalFile(context, storedPath.trim())
+            if (direct != null && direct.exists() && direct.length() > 0L) {
+                return direct
+            }
+        }
+        val safeId = sanitizeFileName(landlordId, "owner")
+        return photosDir(context).listFiles()
+            ?.firstOrNull {
+                it.isFile && it.length() > 0L && it.name.startsWith("${OWNER_PAYMENT_QR_PREFIX}_${safeId}.")
+            }
+    }
+
+    fun deleteOwnerPaymentQrFiles(
+        context: Context,
+        landlordId: String,
+        explicitPath: String? = null,
+        keepFile: File? = null
+    ) {
+        val keepCanonical = runCatching { keepFile?.canonicalPath }.getOrNull()
+        val safeId = sanitizeFileName(landlordId, "owner")
+        photosDir(context).listFiles()
+            ?.filter { it.isFile && it.name.startsWith("${OWNER_PAYMENT_QR_PREFIX}_${safeId}.") }
+            ?.forEach { file ->
+                val canon = runCatching { file.canonicalPath }.getOrNull()
+                if (keepCanonical == null || canon != keepCanonical) {
+                    runCatching { file.delete() }
+                }
+            }
+        if (!explicitPath.isNullOrBlank()) {
+            val direct = resolveDirectLocalFile(context, explicitPath.trim())
+            if (direct != null && direct.exists()) {
+                val canon = runCatching { direct.canonicalPath }.getOrNull()
+                val appFilesCanonical = runCatching { context.applicationContext.filesDir.canonicalPath }.getOrNull()
+                if (appFilesCanonical != null && canon != null && canon.startsWith(appFilesCanonical) &&
+                    (keepCanonical == null || canon != keepCanonical)
+                ) {
+                    runCatching { direct.delete() }
+                }
+            }
+        }
+    }
 }

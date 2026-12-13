@@ -473,14 +473,17 @@ fun RecordReadingScreen(
     var showPeriodMenu by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
 
-    val effectiveRatePaise = remember(selectedUnit, activeTenancy, readingDate, state.rateHistory) {
+    val effectiveRatePaise = remember(selectedUnit, activeTenancy, readingDate, state.rateHistory, propsById) {
         if (selectedUnit == null) 0L
         else BillingEngine.resolveEffectiveRatePaise(
             propertyId = selectedUnit.propertyId,
             unitId = selectedUnit.unitId,
             asOfDateIso = readingDate.ifBlank { DateUtils.todayIso() },
             rateHistory = state.rateHistory,
-            unitFallbackRatePaise = activeTenancy?.electricityRatePaise ?: selectedUnit.electricityRatePaise
+            unitFallbackRatePaise = selectedUnit.electricityRatePaise.takeIf { it > 0L }
+                ?: activeTenancy?.electricityRatePaise
+                ?: 0L,
+            propertyDefaultRatePaise = propsById[selectedUnit.propertyId]?.defaultElectricityRatePaise ?: 0L
         )
     }
 
@@ -778,176 +781,14 @@ fun RecordReadingScreen(
                 }
             }
 
-            // Current Meter Reading + OCR & Manual Input Card
+            // Current Meter Reading Card (Simplified V2 — manual entry, no OCR)
             RbbCard {
                 Text("Current Meter Reading", style = MaterialTheme.typography.titleMedium, color = NavyPrimary, fontWeight = FontWeight.Bold)
                 Text(
-                    "Scan the meter display with your camera or enter the kWh reading manually.",
+                    stringResource(R.string.subtitle_enter_current_reading_simple),
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
-                Spacer(Modifier.height(12.dp))
-
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { cameraCapture.capture() }
-                            .testTag("ocr_capture_meter_btn"),
-                        shape = RoundedCornerShape(14.dp),
-                        color = IceBlueSurface,
-                        border = BorderStroke(1.dp, BrandBlue.copy(alpha = 0.35f))
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Icon(Icons.Filled.CameraAlt, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(22.dp))
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                stringResource(R.string.ocr_capture_extract),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = NavyPrimary,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { readingFocusRequester.requestFocus() }
-                            .testTag("manual_reading_mode_btn"),
-                        shape = RoundedCornerShape(14.dp),
-                        color = SoftPurpleSurface,
-                        border = BorderStroke(1.dp, StatusPurple.copy(alpha = 0.3f))
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Icon(Icons.Filled.Keyboard, contentDescription = null, tint = StatusPurple, modifier = Modifier.size(22.dp))
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                stringResource(R.string.ocr_enter_manually),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = NavyPrimary,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(8.dp))
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable {
-                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        }
-                        .testTag("attach_meter_photo_btn"),
-                    shape = RoundedCornerShape(12.dp),
-                    color = ScreenBackground,
-                    border = BorderStroke(1.dp, BorderSubtle)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            if (attachedPhotoUri == null) "Pick Meter Photo from Gallery & Run OCR" else "Replace Meter Photo from Gallery",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = NavyPrimary,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-
-                if (attachedPhotoUri != null || ocrInProgress || ocrStatusNote != null) {
-                    Spacer(Modifier.height(12.dp))
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = IceBlueSurface,
-                        border = BorderStroke(1.dp, BrandBlue.copy(alpha = 0.25f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (attachedPhotoUri != null) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    AsyncImage(
-                                        model = attachedPhotoUri,
-                                        contentDescription = "Captured meter photo",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(64.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(SurfaceWhite)
-                                    )
-                                    Spacer(Modifier.width(10.dp))
-                                    val meta = remember(attachedPhotoUri) {
-                                        attachedPhotoUri?.let { MediaHelper.resolveUriMetadata(context, it) }
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text("Meter Photo Attached", style = MaterialTheme.typography.labelLarge, color = NavyPrimary)
-                                        if (meta != null) {
-                                            Text(
-                                                "${meta.fileName} • ${formatFileSize(meta.fileSizeBytes)}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = TextSecondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            attachedPhotoUri = null
-                                            ocrResult = null
-                                            ocrStatusNote = null
-                                        },
-                                        modifier = Modifier.testTag("clear_meter_photo_btn")
-                                    ) {
-                                        Icon(Icons.Filled.Close, contentDescription = "Remove meter photo", tint = StatusRed)
-                                    }
-                                }
-                            }
-                            if (ocrInProgress) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = BrandBlue)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Reading meter digits with on-device OCR...", style = MaterialTheme.typography.bodySmall, color = NavyPrimary)
-                                }
-                            } else if (ocrStatusNote != null) {
-                                Row(verticalAlignment = Alignment.Top) {
-                                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = BrandBlue, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(ocrStatusNote!!, style = MaterialTheme.typography.bodySmall, color = NavyPrimary)
-                                }
-                                val candidates = ocrResult?.candidates.orEmpty()
-                                if (candidates.size > 1) {
-                                    RbbFilterChipsRow(
-                                        options = candidates.map { it.toString() to "$it kWh" },
-                                        selectedKey = currentReadingText,
-                                        onSelect = {
-                                            currentReadingText = it
-                                            errorText = null
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
                 Spacer(Modifier.height(12.dp))
                 RbbIntegerField(
                     label = "Current Meter Reading (kWh)",
@@ -987,20 +828,6 @@ fun RecordReadingScreen(
                         valueColor = StatusGreen,
                         boldValue = true
                     )
-                }
-            }
-
-            RbbCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Authorized Meter Replacement / Reset", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                        Text("Enable only if the physical meter was replaced and reading restarted from 0.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                    }
-                    Switch(checked = allowMeterReset, onCheckedChange = { allowMeterReset = it })
                 }
             }
 
@@ -1074,13 +901,7 @@ fun MeterReadingDetailsScreen(
                             )
                         }
                         IconButton(
-                            onClick = {
-                                if (!reading.billId.isNullOrBlank()) {
-                                    dependencyBlockAction = "delete"
-                                } else {
-                                    showDeleteConfirm = true
-                                }
-                            },
+                            onClick = { showDeleteConfirm = true },
                             modifier = Modifier.testTag("delete_reading_btn")
                         ) {
                             Icon(
@@ -1319,9 +1140,31 @@ fun MeterReadingDetailsScreen(
     if (showDeleteConfirm && reading != null) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("Delete Meter Reading?") },
+            title = {
+                Text(
+                    text = stringResource(R.string.dialog_delete_reading_title),
+                    color = StatusRed,
+                    fontWeight = FontWeight.Bold
+                )
+            },
             text = {
-                Text("This will permanently remove the reading (${reading.previousReading} → ${reading.currentReading}) and update pending reading reminders.")
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(
+                            R.string.dialog_delete_reading_message,
+                            reading.previousReading,
+                            reading.currentReading
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = stringResource(R.string.delete_cannot_be_undone_warning),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = StatusRed,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             },
             confirmButton = {
                 TextButton(
@@ -1338,10 +1181,10 @@ fun MeterReadingDetailsScreen(
                         }
                     },
                     modifier = Modifier.testTag("confirm_delete_reading_btn")
-                ) { Text("Delete", color = StatusRed) }
+                ) { Text(stringResource(R.string.action_delete_permanently), color = StatusRed, fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") }
+                TextButton(onClick = { showDeleteConfirm = false }) { Text(stringResource(R.string.action_cancel)) }
             }
         )
     }

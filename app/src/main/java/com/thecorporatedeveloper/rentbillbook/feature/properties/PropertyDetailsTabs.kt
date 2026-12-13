@@ -30,8 +30,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apartment
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MeetingRoom
 import androidx.compose.material.icons.filled.People
@@ -65,6 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.thecorporatedeveloper.rentbillbook.R
+import com.thecorporatedeveloper.rentbillbook.core.common.MoneyFormatter
 import com.thecorporatedeveloper.rentbillbook.core.database.PropertyEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.TenancyEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.TenantEntity
@@ -114,7 +117,8 @@ data class PropertyTenantRowModel(
     val tenant: TenantEntity,
     val relevantTenancy: TenancyEntity,
     val assignedUnit: UnitEntity?,
-    val isActive: Boolean
+    val isActive: Boolean,
+    val assignedRoomNames: String = assignedUnit?.unitName.orEmpty()
 )
 
 /**
@@ -225,18 +229,24 @@ object PropertyDetailsFilters {
         val tenanciesByTenant = propTenancies.groupBy { it.tenantId }
         val q = searchQuery.trim()
 
-        // One deduplicated row per tenant linked to this property
+        // One deduplicated row per tenant linked to this property (supports multi-room tenants)
         return tenanciesByTenant.mapNotNull { (tenantId, tenancies) ->
             val tenant = tenantsById[tenantId] ?: return@mapNotNull null
-            val active = tenancies.firstOrNull { it.tenancyStatus == "ACTIVE" }
-            val chosen = active ?: tenancies.maxByOrNull { it.moveOutDate ?: it.moveInDate }
+            val activeList = tenancies.filter { it.tenancyStatus == "ACTIVE" }
+            val chosen = activeList.firstOrNull() ?: tenancies.maxByOrNull { it.moveOutDate ?: it.moveInDate }
                 ?: return@mapNotNull null
             val unit = unitsById[chosen.unitId]
+            val roomNames = if (activeList.isNotEmpty()) {
+                activeList.mapNotNull { unitsById[it.unitId]?.unitName }.distinct().sorted().joinToString(", ")
+            } else {
+                unit?.unitName.orEmpty()
+            }
             PropertyTenantRowModel(
                 tenant = tenant,
                 relevantTenancy = chosen,
                 assignedUnit = unit,
-                isActive = active != null
+                isActive = activeList.isNotEmpty(),
+                assignedRoomNames = roomNames
             )
         }.sortedWith(
             compareByDescending<PropertyTenantRowModel> { it.isActive }
@@ -250,7 +260,7 @@ object PropertyDetailsFilters {
             val matchesQuery = q.isEmpty() ||
                 row.tenant.fullName.contains(q, ignoreCase = true) ||
                 row.tenant.mobileNumber.contains(q, ignoreCase = true) ||
-                (row.assignedUnit?.unitName?.contains(q, ignoreCase = true) == true)
+                row.assignedRoomNames.contains(q, ignoreCase = true)
             matchesStatus && matchesQuery
         }
     }
@@ -424,14 +434,30 @@ internal fun PropertyInfoCard(
             }
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = property.propertyType,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = NavyPrimary,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Filled.Bolt,
+                        contentDescription = null,
+                        tint = StatusOrange,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = if (property.defaultElectricityRatePaise > 0L) {
+                            stringResource(
+                                R.string.property_electricity_rate_display,
+                                MoneyFormatter.formatRupees(property.defaultElectricityRatePaise)
+                            )
+                        } else {
+                            stringResource(R.string.property_electricity_rate_not_set)
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        color = if (property.defaultElectricityRatePaise > 0L) NavyPrimary else StatusOrange,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Spacer(Modifier.height(3.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
@@ -849,7 +875,7 @@ internal fun PropertyTenantCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (row.assignedUnit != null) {
+                if (row.assignedRoomNames.isNotBlank()) {
                     Spacer(Modifier.height(2.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
@@ -860,11 +886,11 @@ internal fun PropertyTenantCard(
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = row.assignedUnit.unitName,
+                            text = row.assignedRoomNames,
                             style = MaterialTheme.typography.labelMedium,
                             color = BrandBlue,
                             fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -904,6 +930,7 @@ internal fun PropertyTenantCard(
 internal fun PropertyDetailsBottomBar(
     selectedTab: Int,
     onAddUnit: () -> Unit,
+    onBulkCreateUnits: () -> Unit = {},
     onAssignTenant: () -> Unit,
     onAddTenant: () -> Unit
 ) {
@@ -919,32 +946,66 @@ internal fun PropertyDetailsBottomBar(
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             if (selectedTab == 0) {
-                Button(
-                    onClick = onAddUnit,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 50.dp)
-                        .testTag("property_add_unit_btn"),
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.action_add_room_unit),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    OutlinedButton(
+                        onClick = onBulkCreateUnits,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 50.dp)
+                            .testTag("property_bulk_create_units_btn"),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.5.dp, BrandBlue),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = SurfaceWhite,
+                            contentColor = BrandBlue
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Layers,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.action_bulk_create_short),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Button(
+                        onClick = onAddUnit,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 50.dp)
+                            .testTag("property_add_unit_btn"),
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.action_add_room_unit),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             } else {
                 Row(

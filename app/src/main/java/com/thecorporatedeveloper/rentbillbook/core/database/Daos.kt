@@ -47,20 +47,29 @@ interface PropertyUnitDao {
     @Query("DELETE FROM properties WHERE landlordId = :landlordId AND propertyId = :propertyId")
     suspend fun deleteProperty(landlordId: String, propertyId: String)
 
-    @Query("SELECT * FROM units WHERE landlordId = :landlordId ORDER BY unitName ASC")
+    @Query("SELECT * FROM units WHERE landlordId = :landlordId AND isActive = 1 ORDER BY unitName ASC")
     fun observeAllUnits(landlordId: String): Flow<List<UnitEntity>>
 
-    @Query("SELECT * FROM units WHERE landlordId = :landlordId AND propertyId = :propertyId ORDER BY unitName ASC")
+    @Query("SELECT * FROM units WHERE landlordId = :landlordId AND propertyId = :propertyId AND isActive = 1 ORDER BY unitName ASC")
     fun observeUnitsForProperty(landlordId: String, propertyId: String): Flow<List<UnitEntity>>
 
-    @Query("SELECT * FROM units WHERE landlordId = :landlordId")
+    @Query("SELECT * FROM units WHERE landlordId = :landlordId AND isActive = 1")
     suspend fun getAllUnits(landlordId: String): List<UnitEntity>
+
+    @Query("SELECT * FROM units WHERE landlordId = :landlordId")
+    suspend fun getAllUnitsIncludingArchived(landlordId: String): List<UnitEntity>
 
     @Query("SELECT * FROM units WHERE landlordId = :landlordId AND unitId = :unitId LIMIT 1")
     suspend fun getUnit(landlordId: String, unitId: String): UnitEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertUnit(unit: UnitEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertUnits(units: List<UnitEntity>)
+
+    @Query("DELETE FROM units WHERE landlordId = :landlordId AND unitId = :unitId")
+    suspend fun deleteUnit(landlordId: String, unitId: String)
 
     @Query("UPDATE units SET occupancyStatus = :status, updatedAt = :updatedAt WHERE landlordId = :landlordId AND unitId = :unitId")
     suspend fun updateUnitOccupancy(landlordId: String, unitId: String, status: String, updatedAt: Long)
@@ -70,6 +79,9 @@ interface PropertyUnitDao {
 
     @Query("SELECT * FROM meters WHERE landlordId = :landlordId")
     suspend fun getMeters(landlordId: String): List<MeterEntity>
+
+    @Query("DELETE FROM meters WHERE landlordId = :landlordId AND meterId = :meterId")
+    suspend fun deleteMeter(landlordId: String, meterId: String)
 
     @Query("DELETE FROM properties WHERE landlordId = :landlordId")
     suspend fun clearProperties(landlordId: String)
@@ -83,17 +95,23 @@ interface PropertyUnitDao {
 
 @Dao
 interface TenantTenancyDao {
-    @Query("SELECT * FROM tenants WHERE landlordId = :landlordId ORDER BY fullName ASC")
+    @Query("SELECT * FROM tenants WHERE landlordId = :landlordId AND isActive = 1 ORDER BY fullName ASC")
     fun observeTenants(landlordId: String): Flow<List<TenantEntity>>
 
-    @Query("SELECT * FROM tenants WHERE landlordId = :landlordId")
+    @Query("SELECT * FROM tenants WHERE landlordId = :landlordId AND isActive = 1")
     suspend fun getTenants(landlordId: String): List<TenantEntity>
+
+    @Query("SELECT * FROM tenants WHERE landlordId = :landlordId")
+    suspend fun getAllTenantsIncludingArchived(landlordId: String): List<TenantEntity>
 
     @Query("SELECT * FROM tenants WHERE landlordId = :landlordId AND tenantId = :tenantId LIMIT 1")
     suspend fun getTenant(landlordId: String, tenantId: String): TenantEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTenant(tenant: TenantEntity)
+
+    @Query("DELETE FROM tenants WHERE landlordId = :landlordId AND tenantId = :tenantId")
+    suspend fun deleteTenant(landlordId: String, tenantId: String)
 
     @Query("SELECT * FROM tenancies WHERE landlordId = :landlordId ORDER BY createdAt DESC")
     fun observeTenancies(landlordId: String): Flow<List<TenancyEntity>>
@@ -106,6 +124,9 @@ interface TenantTenancyDao {
 
     @Query("SELECT * FROM tenancies WHERE landlordId = :landlordId AND tenantId = :tenantId AND tenancyStatus = 'ACTIVE' LIMIT 1")
     suspend fun getActiveTenancyForTenant(landlordId: String, tenantId: String): TenancyEntity?
+
+    @Query("SELECT * FROM tenancies WHERE landlordId = :landlordId AND tenantId = :tenantId AND tenancyStatus = 'ACTIVE' ORDER BY moveInDate ASC")
+    suspend fun getActiveTenanciesForTenant(landlordId: String, tenantId: String): List<TenancyEntity>
 
     @Query("SELECT * FROM tenancies WHERE landlordId = :landlordId AND tenancyId = :tenancyId LIMIT 1")
     suspend fun getTenancy(landlordId: String, tenancyId: String): TenancyEntity?
@@ -152,6 +173,9 @@ interface ElectricityDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertRate(rate: RateHistoryEntity)
 
+    @Query("DELETE FROM rate_history WHERE landlordId = :landlordId AND rateId = :rateId")
+    suspend fun deleteRateHistory(landlordId: String, rateId: String)
+
     @Query("SELECT * FROM meter_readings WHERE landlordId = :landlordId ORDER BY readingDate DESC, createdAt DESC")
     fun observeMeterReadings(landlordId: String): Flow<List<MeterReadingEntity>>
 
@@ -194,6 +218,9 @@ interface BillingPaymentDao {
     @Query("SELECT * FROM bills WHERE landlordId = :landlordId AND tenantId = :tenantId ORDER BY billingPeriodStart ASC, createdAt ASC")
     suspend fun getBillsForTenantAsc(landlordId: String, tenantId: String): List<BillEntity>
 
+    @Query("SELECT * FROM bills WHERE landlordId = :landlordId AND tenancyId = :tenancyId ORDER BY billingPeriodStart ASC, createdAt ASC")
+    suspend fun getBillsForTenancyAsc(landlordId: String, tenancyId: String): List<BillEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertBill(bill: BillEntity)
 
@@ -227,14 +254,26 @@ interface BillingPaymentDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPayment(payment: PaymentEntity)
 
+    @Query("DELETE FROM payments WHERE landlordId = :landlordId AND paymentId = :paymentId")
+    suspend fun deletePayment(landlordId: String, paymentId: String)
+
     @Query("SELECT * FROM payment_allocations WHERE landlordId = :landlordId ORDER BY createdAt ASC")
     fun observeAllocations(landlordId: String): Flow<List<PaymentAllocationEntity>>
 
     @Query("SELECT * FROM payment_allocations WHERE landlordId = :landlordId")
     suspend fun getAllocations(landlordId: String): List<PaymentAllocationEntity>
 
+    @Query("SELECT * FROM payment_allocations WHERE landlordId = :landlordId AND paymentId = :paymentId")
+    suspend fun getAllocationsForPayment(landlordId: String, paymentId: String): List<PaymentAllocationEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAllocations(allocations: List<PaymentAllocationEntity>)
+
+    @Query("DELETE FROM payment_allocations WHERE landlordId = :landlordId AND paymentId = :paymentId")
+    suspend fun deleteAllocationsForPayment(landlordId: String, paymentId: String)
+
+    @Query("DELETE FROM payment_allocations WHERE landlordId = :landlordId AND originalBillId = :billId")
+    suspend fun deleteAllocationsForBill(landlordId: String, billId: String)
 
     @Query("SELECT * FROM receipts WHERE landlordId = :landlordId ORDER BY receiptDate DESC")
     fun observeReceipts(landlordId: String): Flow<List<ReceiptEntity>>
@@ -247,6 +286,12 @@ interface BillingPaymentDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertReceipt(receipt: ReceiptEntity)
+
+    @Query("DELETE FROM receipts WHERE landlordId = :landlordId AND receiptId = :receiptId")
+    suspend fun deleteReceipt(landlordId: String, receiptId: String)
+
+    @Query("DELETE FROM receipts WHERE landlordId = :landlordId AND paymentId = :paymentId")
+    suspend fun deleteReceiptForPayment(landlordId: String, paymentId: String)
 
     @Query("DELETE FROM bills WHERE landlordId = :landlordId")
     suspend fun clearBills(landlordId: String)
@@ -338,6 +383,9 @@ interface DocumentNotificationSyncDao {
     @Query("DELETE FROM sync_queue WHERE syncStatus = 'SYNCED' AND createdAt < :olderThanMs")
     suspend fun pruneSyncedQueue(olderThanMs: Long)
 
+    @Query("DELETE FROM sync_queue WHERE landlordId = :landlordId AND entityType = :entityType AND entityId = :entityId")
+    suspend fun deleteSyncItemsForEntity(landlordId: String, entityType: String, entityId: String)
+
     @Query("DELETE FROM documents WHERE landlordId = :landlordId")
     suspend fun clearDocuments(landlordId: String)
 
@@ -370,6 +418,9 @@ interface ReminderDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertReminders(reminders: List<TenancyReminderEntity>)
+
+    @Query("DELETE FROM tenancy_reminders WHERE landlordId = :landlordId AND reminderId = :reminderId")
+    suspend fun deleteReminder(landlordId: String, reminderId: String)
 
     @Query("DELETE FROM tenancy_reminders WHERE landlordId = :landlordId AND tenancyId = :tenancyId")
     suspend fun deleteRemindersForTenancy(landlordId: String, tenancyId: String)

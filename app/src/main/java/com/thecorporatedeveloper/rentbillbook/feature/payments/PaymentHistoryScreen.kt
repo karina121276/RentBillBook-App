@@ -244,15 +244,17 @@ fun PaymentHistoryScreen(
     var statusFilter by rememberSaveable { mutableStateOf("ALL") }
     var showMonthMenu by remember { mutableStateOf(false) }
 
+    val autoSyncEnabled = state.securityPrefs.autoSyncEnabled
     val unitsById = remember(state.units) { state.units.associateBy { it.unitId } }
     val tenantsById = remember(state.tenants) { state.tenants.associateBy { it.tenantId } }
     val propsById = remember(state.properties) { state.properties.associateBy { it.propertyId } }
-    val pendingSyncIds = remember(state.syncQueue) {
-        PaymentHistoryFilters.pendingSyncPaymentIds(state.syncQueue)
+    val pendingSyncIds = remember(state.syncQueue, autoSyncEnabled) {
+        if (autoSyncEnabled) PaymentHistoryFilters.pendingSyncPaymentIds(state.syncQueue) else emptySet()
     }
-    val conflictIds = remember(state.syncQueue) {
-        PaymentHistoryFilters.conflictPaymentIds(state.syncQueue)
+    val conflictIds = remember(state.syncQueue, autoSyncEnabled) {
+        if (autoSyncEnabled) PaymentHistoryFilters.conflictPaymentIds(state.syncQueue) else emptySet()
     }
+    val effectiveStatusFilter = if (!autoSyncEnabled && statusFilter == "PENDING_SYNC") "ALL" else statusFilter
 
     val scopedPayments = remember(
         state.payments,
@@ -274,8 +276,8 @@ fun PaymentHistoryScreen(
         PaymentHistoryFilters.buildSummary(scopedPayments, pendingSyncIds)
     }
 
-    val filtered = remember(scopedPayments, statusFilter, pendingSyncIds) {
-        PaymentHistoryFilters.filterByStatus(scopedPayments, statusFilter, pendingSyncIds)
+    val filtered = remember(scopedPayments, effectiveStatusFilter, pendingSyncIds) {
+        PaymentHistoryFilters.filterByStatus(scopedPayments, effectiveStatusFilter, pendingSyncIds)
     }
 
     val scopeSubtitle = remember(propertyIdFilter, tenantIdFilter, propsById, tenantsById) {
@@ -345,7 +347,7 @@ fun PaymentHistoryScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item(key = "summary_card") {
-                    PaymentSummaryCard(summary = summary)
+                    PaymentSummaryCard(summary = summary, showSyncStatus = autoSyncEnabled)
                 }
 
                 item(key = "month_filter") {
@@ -417,14 +419,17 @@ fun PaymentHistoryScreen(
                 }
 
                 item(key = "status_filters") {
+                    val filterOptions = buildList {
+                        add("ALL" to "All (${summary.totalCount})")
+                        add("RECEIVED" to "Received (${summary.receivedCount})")
+                        if (autoSyncEnabled) {
+                            add("PENDING_SYNC" to "Pending Sync (${summary.pendingSyncCount})")
+                        }
+                        add("REVERSED" to "Reversed (${summary.reversedCount})")
+                    }
                     RbbFilterChipsRow(
-                        options = listOf(
-                            "ALL" to "All (${summary.totalCount})",
-                            "RECEIVED" to "Received (${summary.receivedCount})",
-                            "PENDING_SYNC" to "Pending Sync (${summary.pendingSyncCount})",
-                            "REVERSED" to "Reversed (${summary.reversedCount})"
-                        ),
-                        selectedKey = statusFilter,
+                        options = filterOptions,
+                        selectedKey = effectiveStatusFilter,
                         onSelect = { statusFilter = it }
                     )
                 }
@@ -444,13 +449,18 @@ fun PaymentHistoryScreen(
                         val unitName = unitsById[pay.unitId]?.unitName ?: "Unit"
                         val tenantName = tenantsById[pay.tenantId]?.fullName ?: "Tenant"
                         val cardStatus = PaymentHistoryFilters.cardStatus(pay, pendingSyncIds)
-                        val syncBadge = PaymentHistoryFilters.syncBadgeState(pay, pendingSyncIds, conflictIds)
+                        val syncBadge = if (autoSyncEnabled) {
+                            PaymentHistoryFilters.syncBadgeState(pay, pendingSyncIds, conflictIds)
+                        } else {
+                            PaymentSyncBadgeState.SYNCED
+                        }
                         PaymentHistoryCard(
                             payment = pay,
                             unitName = unitName,
                             tenantName = tenantName,
                             statusDisplay = cardStatus,
                             syncBadgeState = syncBadge,
+                            showSyncBadge = autoSyncEnabled,
                             onClick = { onOpenPaymentDetails(pay.paymentId) }
                         )
                     }
@@ -552,7 +562,8 @@ private fun PaymentHistoryHeader(
 
 @Composable
 private fun PaymentSummaryCard(
-    summary: PaymentHistorySummary
+    summary: PaymentHistorySummary,
+    showSyncStatus: Boolean = true
 ) {
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -666,37 +677,39 @@ private fun PaymentSummaryCard(
                         }
                     }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.testTag("payment_summary_pending_sync")
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = StatusOrange,
-                            modifier = Modifier.size(24.dp)
+                    if (showSyncStatus) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.testTag("payment_summary_pending_sync")
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Filled.Sync,
-                                    contentDescription = null,
-                                    tint = ThemeColorMath.contrastingContentColor(StatusOrange),
-                                    modifier = Modifier.size(15.dp)
+                            Surface(
+                                shape = CircleShape,
+                                color = StatusOrange,
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Sync,
+                                        contentDescription = null,
+                                        tint = ThemeColorMath.contrastingContentColor(StatusOrange),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "Pending Sync",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = NavyPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = formatPaymentCount(summary.pendingSyncCount),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
                                 )
                             }
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = "Pending Sync",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = NavyPrimary,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = formatPaymentCount(summary.pendingSyncCount),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary
-                            )
                         }
                     }
                 }
@@ -712,6 +725,7 @@ private fun PaymentHistoryCard(
     tenantName: String,
     statusDisplay: PaymentHistoryStatusDisplay,
     syncBadgeState: PaymentSyncBadgeState = PaymentSyncBadgeState.SYNCED,
+    showSyncBadge: Boolean = true,
     onClick: () -> Unit
 ) {
     val isReversed = statusDisplay == PaymentHistoryStatusDisplay.REVERSED
@@ -816,7 +830,7 @@ private fun PaymentHistoryCard(
                 Spacer(Modifier.height(6.dp))
                 // Financial payment status is always shown distinctly from cloud sync status
                 PaymentFinancialStatusBadge(isReversed = isReversed)
-                if (!isReversed && syncBadgeState != PaymentSyncBadgeState.SYNCED) {
+                if (showSyncBadge && !isReversed && syncBadgeState != PaymentSyncBadgeState.SYNCED) {
                     Spacer(Modifier.height(4.dp))
                     PaymentSyncStatusPill(
                         syncState = syncBadgeState,

@@ -45,6 +45,7 @@
         "propertyType": { "type": "string" },
         "totalUnits": { "type": "integer" },
         "floorCount": { "type": "integer" },
+        "defaultElectricityRatePaise": { "type": "integer" },
         "photoPath": { "type": "string" },
         "notes": { "type": "string" },
         "active": { "type": "boolean" },
@@ -68,6 +69,7 @@
         "meterApplicable": { "type": "boolean" },
         "meterNumber": { "type": "string" },
         "occupancyStatus": { "type": "string", "enum": ["VACANT", "OCCUPIED"] },
+        "active": { "type": "boolean" },
         "notes": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -84,6 +86,7 @@
         "mobileNumber": { "type": "string" },
         "tenantType": { "type": "string", "enum": ["INDIVIDUAL", "FAMILY", "BACHELORS", "OFFICIALS", "BUSINESS"] },
         "memberCount": { "type": "integer" },
+        "active": { "type": "boolean" },
         "profilePhotoPath": { "type": "string" },
         "notes": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },

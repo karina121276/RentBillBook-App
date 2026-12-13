@@ -63,12 +63,21 @@ service cloud.firestore {
              isValidReqString(data, 'email', 3, 180) &&
              isValidOptString(data, 'phone', 30) &&
              isValidOptString(data, 'profilePhotoPath', 500) &&
+             isValidOptString(data, 'paymentOwnerName', 120) &&
+             isValidOptString(data, 'paymentUpiId', 120) &&
+             isValidOptString(data, 'paymentInstructions', 300) &&
+             isValidOptString(data, 'paymentQrFileName', 260) &&
+             isValidOptString(data, 'paymentQrMimeType', 60) &&
+             (!('paymentQrFileSize' in data) || data.paymentQrFileSize == null || (data.paymentQrFileSize is int && data.paymentQrFileSize >= 0 && data.paymentQrFileSize <= 20000000)) &&
+             isValidOptString(data, 'paymentQrSha256', 128) &&
              data.preferredLanguage in ['en', 'hi', 'mr'] &&
              data.accountStatus in ['ACTIVE', 'SUSPENDED', 'CLEARING', 'DELETED'] &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt) &&
              data.keys().hasOnly([
                'landlordId', 'fullName', 'email', 'phone', 'profilePhotoPath',
+               'paymentOwnerName', 'paymentUpiId', 'paymentInstructions',
+               'paymentQrFileName', 'paymentQrMimeType', 'paymentQrFileSize', 'paymentQrSha256',
                'preferredLanguage', 'accountStatus', 'createdAt', 'updatedAt'
              ]);
     }
@@ -97,6 +106,7 @@ service cloud.firestore {
              isValidNonNegInt(data, 'totalUnits') &&
              data.totalUnits <= 10000 &&
              (!('floorCount' in data) || (data.floorCount is int && data.floorCount >= 0 && data.floorCount <= 200)) &&
+             (!('defaultElectricityRatePaise' in data) || (data.defaultElectricityRatePaise is int && data.defaultElectricityRatePaise >= 0)) &&
              isValidOptString(data, 'photoPath', 500) &&
              isValidOptString(data, 'notes', 1000) &&
              data.active is bool &&
@@ -104,7 +114,7 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt) &&
              data.keys().hasOnly([
                'landlordId', 'propertyName', 'address', 'propertyType', 'totalUnits',
-               'floorCount', 'photoPath', 'notes', 'active', 'createdAt', 'updatedAt'
+               'floorCount', 'defaultElectricityRatePaise', 'photoPath', 'notes', 'active', 'createdAt', 'updatedAt'
              ]);
     }
 
@@ -119,13 +129,14 @@ service cloud.firestore {
              data.meterApplicable is bool &&
              isValidOptString(data, 'meterNumber', 60) &&
              data.occupancyStatus in ['VACANT', 'OCCUPIED'] &&
+             (!('active' in data) || data.active is bool) &&
              isValidOptString(data, 'notes', 1000) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt) &&
              data.keys().hasOnly([
                'landlordId', 'propertyId', 'unitName', 'unitType', 'floor',
                'monthlyRentPaise', 'electricityRatePaise', 'meterApplicable',
-               'meterNumber', 'occupancyStatus', 'notes', 'createdAt', 'updatedAt'
+               'meterNumber', 'occupancyStatus', 'active', 'notes', 'createdAt', 'updatedAt'
              ]);
     }
 
@@ -135,13 +146,14 @@ service cloud.firestore {
              isValidReqString(data, 'mobileNumber', 5, 30) &&
              data.tenantType in ['INDIVIDUAL', 'FAMILY', 'BACHELORS', 'OFFICIALS', 'BUSINESS'] &&
              data.memberCount is int && data.memberCount >= 1 && data.memberCount <= 100 &&
+             (!('active' in data) || data.active is bool) &&
              isValidOptString(data, 'profilePhotoPath', 500) &&
              isValidOptString(data, 'notes', 1000) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt) &&
              data.keys().hasOnly([
                'landlordId', 'fullName', 'mobileNumber', 'tenantType',
-               'memberCount', 'profilePhotoPath', 'notes', 'createdAt', 'updatedAt'
+               'memberCount', 'active', 'profilePhotoPath', 'notes', 'createdAt', 'updatedAt'
              ]);
     }
 
@@ -483,7 +495,7 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'propertyName', 'address', 'propertyType', 'totalUnits',
-                           'floorCount', 'photoPath', 'notes', 'active', 'updatedAt'
+                           'floorCount', 'defaultElectricityRatePaise', 'photoPath', 'notes', 'active', 'updatedAt'
                          ]);
         allow delete: if isOwner(landlordId) && isValidId(propertyId);
       }
@@ -499,7 +511,7 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'unitName', 'unitType', 'floor', 'monthlyRentPaise',
                            'electricityRatePaise', 'meterApplicable', 'meterNumber',
-                           'occupancyStatus', 'notes', 'updatedAt'
+                           'occupancyStatus', 'active', 'notes', 'updatedAt'
                          ]);
         allow delete: if isOwner(landlordId) && isValidId(unitId);
       }
@@ -513,7 +525,7 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'fullName', 'mobileNumber', 'tenantType', 'memberCount',
-                           'profilePhotoPath', 'notes', 'updatedAt'
+                           'active', 'profilePhotoPath', 'notes', 'updatedAt'
                          ]);
         allow delete: if isOwner(landlordId) && isValidId(tenantId);
       }
@@ -524,11 +536,10 @@ service cloud.firestore {
         allow create: if isOwner(landlordId) && isValidId(tenancyId) && isValidTenancy(incoming(), landlordId);
         allow update: if isOwner(landlordId) && isValidId(tenancyId) && isValidTenancy(incoming(), landlordId) &&
                          incoming().landlordId == existing().landlordId &&
-                         incoming().tenantId == existing().tenantId &&
                          incoming().createdAt == existing().createdAt && (
                            (existing().tenancyStatus != 'MOVED_OUT' &&
                             incoming().diff(existing()).affectedKeys().hasOnly([
-                              'propertyId', 'unitId', 'moveInDate', 'moveOutDate',
+                              'propertyId', 'unitId', 'tenantId', 'moveInDate', 'moveOutDate',
                               'monthlyRentPaise', 'electricityRatePaise',
                               'initialMeterReading', 'initialReadingDocumentId',
                               'depositAmountPaise', 'depositReceivedDate', 'depositStatus',
@@ -541,7 +552,7 @@ service cloud.firestore {
                             incoming().monthlyRentPaise == existing().monthlyRentPaise &&
                             incoming().electricityRatePaise == existing().electricityRatePaise &&
                             incoming().diff(existing()).affectedKeys().hasOnly([
-                              'moveOutDate', 'notes', 'updatedAt'
+                              'tenantId', 'moveOutDate', 'notes', 'updatedAt'
                             ]))
                          );
         allow delete: if isOwner(landlordId) && isValidId(tenancyId);
@@ -556,7 +567,7 @@ service cloud.firestore {
                          incoming().unitId == existing().unitId &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['meterNumber', 'active']);
-        allow delete: if isClearingData(landlordId);
+        allow delete: if isOwner(landlordId) && isValidId(meterId);
       }
 
       match /rateHistory/{rateId} {
@@ -568,7 +579,7 @@ service cloud.firestore {
                          incoming().propertyId == existing().propertyId &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['effectiveTo']);
-        allow delete: if isClearingData(landlordId);
+        allow delete: if isOwner(landlordId) && isValidId(rateId);
       }
 
       match /meterReadings/{readingId} {
@@ -591,7 +602,7 @@ service cloud.firestore {
                               'photoDocumentId', 'correctionStatus'
                             ]))
                          );
-        allow delete: if (isOwner(landlordId) && isValidId(readingId) && (!('billId' in existing()) || existing().billId == null)) || isClearingData(landlordId);
+        allow delete: if (isOwner(landlordId) && isValidId(readingId)) || isClearingData(landlordId);
       }
 
       match /bills/{billId} {
@@ -616,9 +627,17 @@ service cloud.firestore {
                             incoming().totalPayablePaise == existing().totalPayablePaise &&
                             incoming().diff(existing()).affectedKeys().hasOnly([
                               'totalPaidPaise', 'remainingAmountPaise', 'status', 'updatedAt'
+                            ])) ||
+                           // Action 3: Tenancy tenant reassignment correction
+                           (incoming().rentAmountPaise == existing().rentAmountPaise &&
+                            incoming().electricityAmountPaise == existing().electricityAmountPaise &&
+                            incoming().totalPayablePaise == existing().totalPayablePaise &&
+                            incoming().totalPaidPaise == existing().totalPaidPaise &&
+                            incoming().diff(existing()).affectedKeys().hasOnly([
+                              'tenantId', 'updatedAt'
                             ]))
                          );
-        allow delete: if (isOwner(landlordId) && isValidId(billId) && existing().totalPaidPaise == 0) || isClearingData(landlordId);
+        allow delete: if (isOwner(landlordId) && isValidId(billId)) || isClearingData(landlordId);
       }
 
       match /billLineItems/{lineItemId} {
@@ -636,14 +655,14 @@ service cloud.firestore {
         allow update: if isOwner(landlordId) && isValidId(paymentId) && isValidPayment(incoming(), landlordId) &&
                          incoming().landlordId == existing().landlordId &&
                          incoming().amountPaise == existing().amountPaise &&
-                         incoming().paymentDate == existing().paymentDate &&
                          incoming().idempotencyKey == existing().idempotencyKey &&
                          incoming().createdAt == existing().createdAt &&
                          existing().paymentStatus != 'REVERSED' &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
+                           'tenantId', 'paymentMethod', 'paymentDate',
                            'proofDocumentId', 'receiptId', 'syncStatus', 'paymentStatus', 'notes', 'updatedAt'
                          ]);
-        allow delete: if isClearingData(landlordId);
+        allow delete: if (isOwner(landlordId) && isValidId(paymentId)) || isClearingData(landlordId);
       }
 
       match /paymentAllocations/{allocationId} {
@@ -651,7 +670,7 @@ service cloud.firestore {
         allow list: if isOwner(landlordId);
         allow create: if isOwner(landlordId) && isValidId(allocationId) && isValidPaymentAllocation(incoming(), landlordId);
         allow update: if false;
-        allow delete: if isClearingData(landlordId);
+        allow delete: if (isOwner(landlordId) && isValidId(allocationId)) || isClearingData(landlordId);
       }
 
       match /deposits/{depositId} {
@@ -663,7 +682,7 @@ service cloud.firestore {
                          incoming().tenancyId == existing().tenancyId &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
-                           'unitId', 'depositAmountPaise', 'receivedDate', 'refundAmountPaise', 'refundDate', 'status', 'updatedAt'
+                           'tenantId', 'unitId', 'depositAmountPaise', 'receivedDate', 'refundAmountPaise', 'refundDate', 'status', 'updatedAt'
                          ]);
         allow delete: if isOwner(landlordId) && isValidId(depositId);
       }
@@ -675,7 +694,7 @@ service cloud.firestore {
         allow update: if isOwner(landlordId) && isValidId(documentId) && isValidDocument(incoming(), landlordId) &&
                          incoming().landlordId == existing().landlordId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['uploadStatus', 'storagePath']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['tenantId', 'uploadStatus', 'storagePath']);
         allow delete: if isOwner(landlordId) && isValidId(documentId);
       }
 
@@ -688,8 +707,8 @@ service cloud.firestore {
                          incoming().receiptNumber == existing().receiptNumber &&
                          incoming().amountPaise == existing().amountPaise &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['pdfStoragePath', 'status', 'updatedAt']);
-        allow delete: if isClearingData(landlordId);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['tenantId', 'pdfStoragePath', 'status', 'updatedAt']);
+        allow delete: if (isOwner(landlordId) && isValidId(receiptId)) || isClearingData(landlordId);
       }
 
       match /notifications/{notificationId} {

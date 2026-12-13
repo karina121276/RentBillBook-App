@@ -1,5 +1,6 @@
 package com.thecorporatedeveloper.rentbillbook.feature.main
 
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -11,8 +12,11 @@ import com.thecorporatedeveloper.rentbillbook.core.backup.CompleteRestoreReport
 import com.thecorporatedeveloper.rentbillbook.core.backup.RestoreMode
 import com.thecorporatedeveloper.rentbillbook.core.backup.UnifiedBackupInspectionSummary
 import com.thecorporatedeveloper.rentbillbook.core.common.DateUtils
+import com.thecorporatedeveloper.rentbillbook.core.common.MoneyFormatter
 import com.thecorporatedeveloper.rentbillbook.core.common.NotificationContract
 import com.thecorporatedeveloper.rentbillbook.core.common.SharedPaymentIntake
+import com.thecorporatedeveloper.rentbillbook.core.common.TenantCommunicationHelper
+import com.thecorporatedeveloper.rentbillbook.core.common.WhatsAppPdfShareResult
 import com.thecorporatedeveloper.rentbillbook.core.database.AuditLogEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.BillEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.BillLineItemEntity
@@ -39,13 +43,19 @@ import com.thecorporatedeveloper.rentbillbook.core.security.SecurityPreferences
 import com.thecorporatedeveloper.rentbillbook.data.repository.BackupInspectionSummary
 import com.thecorporatedeveloper.rentbillbook.data.repository.ClearDataResult
 import com.thecorporatedeveloper.rentbillbook.data.repository.RentBillBookRepository
+import com.thecorporatedeveloper.rentbillbook.domain.model.BillDeleteCheckResult
 import com.thecorporatedeveloper.rentbillbook.domain.model.BulkBillPreview
 import com.thecorporatedeveloper.rentbillbook.domain.model.BulkGenerationSummary
+import com.thecorporatedeveloper.rentbillbook.domain.model.BulkUnitCreationResult
+import com.thecorporatedeveloper.rentbillbook.domain.model.BulkUnitPreviewRow
 import com.thecorporatedeveloper.rentbillbook.domain.model.DashboardSummary
+import com.thecorporatedeveloper.rentbillbook.domain.model.EntityDeleteImpact
 import com.thecorporatedeveloper.rentbillbook.domain.model.FinancialReportSummary
 import com.thecorporatedeveloper.rentbillbook.domain.model.MonthlyCollectionReport
+import com.thecorporatedeveloper.rentbillbook.domain.model.MonthlySplitReadingEntry
 import com.thecorporatedeveloper.rentbillbook.domain.model.SyncStateLabel
 import com.thecorporatedeveloper.rentbillbook.domain.model.SyncSummary
+import com.thecorporatedeveloper.rentbillbook.domain.model.TenancyImpactSummary
 import com.thecorporatedeveloper.rentbillbook.domain.model.TenantReportRow
 import com.thecorporatedeveloper.rentbillbook.domain.model.UnitReportRow
 import com.thecorporatedeveloper.rentbillbook.domain.model.YearlyCollectionReport
@@ -203,23 +213,25 @@ class RentBillBookViewModel(
             val failed = p4.queue.count { it.syncStatus == "SYNC_FAILED" }
             val attention = p4.queue.count { it.syncStatus == "NEEDS_ATTENTION" }
             val autoSyncOn = p4.prefs.autoSyncEnabled
-            // When Auto Sync is OFF, queued/retried items are paused rather than shown as failed
-            val pausedPendingCount = if (!autoSyncOn) pending + failed else pending
-            val effectiveFailedCount = if (!autoSyncOn) 0 else failed
+            // When Auto Sync is OFF, completely suppress pending/failed/conflict counts and sync errors
+            val visiblePendingCount = if (!autoSyncOn) 0 else pending
+            val visibleFailedCount = if (!autoSyncOn) 0 else failed
+            val visibleAttentionCount = if (!autoSyncOn) 0 else attention
             val lastErr = when {
-                attention > 0 -> p4.queue.lastOrNull {
+                !autoSyncOn -> null
+                visibleAttentionCount > 0 -> p4.queue.lastOrNull {
                     it.syncStatus == "NEEDS_ATTENTION" && !it.lastError.isNullOrBlank()
                 }?.lastError
-                effectiveFailedCount > 0 -> p4.queue.lastOrNull {
+                visibleFailedCount > 0 -> p4.queue.lastOrNull {
                     it.syncStatus == "SYNC_FAILED" && !it.lastError.isNullOrBlank()
                 }?.lastError
                 else -> null
             }
             val syncStateLabel = when {
                 !autoSyncOn -> SyncStateLabel.SYNC_PAUSED
-                attention > 0 -> SyncStateLabel.NEEDS_ATTENTION
-                effectiveFailedCount > 0 -> SyncStateLabel.SYNC_FAILED
-                pausedPendingCount > 0 -> SyncStateLabel.PENDING_SYNC
+                visibleAttentionCount > 0 -> SyncStateLabel.NEEDS_ATTENTION
+                visibleFailedCount > 0 -> SyncStateLabel.SYNC_FAILED
+                visiblePendingCount > 0 -> SyncStateLabel.PENDING_SYNC
                 else -> SyncStateLabel.SYNCED
             }
             val currentDev = p1.devices.firstOrNull { it.deviceId == p4.prefs.deviceId }
@@ -247,9 +259,9 @@ class RentBillBookViewModel(
                 syncSummary = SyncSummary(
                     state = syncStateLabel,
                     autoSyncEnabled = autoSyncOn,
-                    pendingCount = pausedPendingCount,
-                    failedCount = effectiveFailedCount,
-                    attentionCount = attention,
+                    pendingCount = visiblePendingCount,
+                    failedCount = visibleFailedCount,
+                    attentionCount = visibleAttentionCount,
                     lastSyncEpochMs = currentDev?.lastSuccessfulSyncAt ?: 0L,
                     lastError = lastErr
                 ),
@@ -369,16 +381,42 @@ class RentBillBookViewModel(
         propertyId: String?,
         name: String,
         address: String,
-        type: String,
+        type: String = "Residential Building",
         totalUnits: Int = 0,
         floors: Int? = null,
         photoPath: String?,
         notes: String?,
+        defaultElectricityRatePaise: Long = 0L,
+        rateEffectiveFrom: String = DateUtils.todayIso(),
         onDone: (Result<PropertyEntity>) -> Unit
     ) {
         viewModelScope.launch {
-            val res = repository.saveProperty(landlordId, propertyId, name, address, type, totalUnits, floors, photoPath, notes)
+            val res = repository.saveProperty(
+                landlordId = landlordId,
+                propertyId = propertyId,
+                name = name,
+                address = address,
+                propertyType = type,
+                totalUnits = totalUnits,
+                floorCount = floors,
+                photoPath = photoPath,
+                notes = notes,
+                defaultElectricityRatePaise = defaultElectricityRatePaise,
+                rateEffectiveFrom = rateEffectiveFrom
+            )
             onDone(res)
+        }
+    }
+
+    fun getPropertyDeleteImpact(propertyId: String, onResult: (EntityDeleteImpact) -> Unit) {
+        viewModelScope.launch {
+            onResult(repository.getPropertyDeleteImpact(landlordId, propertyId))
+        }
+    }
+
+    fun deleteOrArchiveProperty(propertyId: String, onDone: (Result<String>) -> Unit) {
+        viewModelScope.launch {
+            onDone(repository.deleteOrArchiveProperty(landlordId, propertyId))
         }
     }
 
@@ -387,11 +425,11 @@ class RentBillBookViewModel(
         propertyId: String,
         unitName: String,
         unitType: String,
-        floor: String?,
+        floor: String? = null,
         monthlyRentPaise: Long,
-        electricityRatePaise: Long,
-        meterApplicable: Boolean,
-        meterNumber: String?,
+        electricityRatePaise: Long = 0L,
+        meterApplicable: Boolean = true,
+        meterNumber: String? = null,
         notes: String?,
         onDone: (Result<UnitEntity>) -> Unit
     ) {
@@ -404,12 +442,35 @@ class RentBillBookViewModel(
         }
     }
 
+    fun bulkCreateUnits(
+        propertyId: String,
+        items: List<BulkUnitPreviewRow>,
+        notes: String? = null,
+        onDone: (Result<BulkUnitCreationResult>) -> Unit
+    ) {
+        viewModelScope.launch {
+            onDone(repository.bulkCreateUnits(landlordId, propertyId, items, notes))
+        }
+    }
+
+    fun getUnitDeleteImpact(unitId: String, onResult: (EntityDeleteImpact) -> Unit) {
+        viewModelScope.launch {
+            onResult(repository.getUnitDeleteImpact(landlordId, unitId))
+        }
+    }
+
+    fun deleteOrArchiveUnit(unitId: String, onDone: (Result<String>) -> Unit) {
+        viewModelScope.launch {
+            onDone(repository.deleteOrArchiveUnit(landlordId, unitId))
+        }
+    }
+
     fun saveTenant(
         tenantId: String?,
         fullName: String,
         mobile: String,
-        tenantType: String,
-        memberCount: Int,
+        tenantType: String = "INDIVIDUAL",
+        memberCount: Int = 1,
         photoPath: String?,
         notes: String?,
         onDone: (Result<TenantEntity>) -> Unit
@@ -417,6 +478,28 @@ class RentBillBookViewModel(
         viewModelScope.launch {
             val res = repository.saveTenant(landlordId, tenantId, fullName, mobile, tenantType, memberCount, photoPath, notes)
             onDone(res)
+        }
+    }
+
+    fun bulkCreateTenants(
+        rows: List<com.thecorporatedeveloper.rentbillbook.domain.model.BulkTenantRowInput>,
+        onDone: (Result<com.thecorporatedeveloper.rentbillbook.domain.model.BulkTenantCreationResult>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.bulkCreateTenants(landlordId, rows)
+            onDone(res)
+        }
+    }
+
+    fun getTenantDeleteImpact(tenantId: String, onResult: (EntityDeleteImpact) -> Unit) {
+        viewModelScope.launch {
+            onResult(repository.getTenantDeleteImpact(landlordId, tenantId))
+        }
+    }
+
+    fun deleteOrArchiveTenant(tenantId: String, onDone: (Result<String>) -> Unit) {
+        viewModelScope.launch {
+            onDone(repository.deleteOrArchiveTenant(landlordId, tenantId))
         }
     }
 
@@ -507,6 +590,72 @@ class RentBillBookViewModel(
         viewModelScope.launch {
             val res = repository.deleteTenancySafely(landlordId, tenancyId)
             onDone(res)
+        }
+    }
+
+    fun getTenancyImpactSummary(tenancyId: String, onResult: (TenancyImpactSummary?) -> Unit) {
+        viewModelScope.launch {
+            onResult(repository.getTenancyImpactSummary(landlordId, tenancyId))
+        }
+    }
+
+    fun correctTenancyTenantAssignment(
+        tenancyId: String,
+        newTenantId: String,
+        reason: String,
+        onDone: (Result<TenancyEntity>) -> Unit
+    ) {
+        viewModelScope.launch {
+            onDone(repository.correctTenancyTenantAssignment(landlordId, tenancyId, newTenantId, reason))
+        }
+    }
+
+    fun transferTenancyToAnotherRoom(
+        tenancyId: String,
+        targetPropertyId: String,
+        targetUnitId: String,
+        reason: String,
+        onDone: (Result<TenancyEntity>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val currentState = uiState.value
+            val existingTenancy = currentState.tenancies.firstOrNull { it.tenancyId == tenancyId }
+            val targetUnit = currentState.units.firstOrNull { it.unitId == targetUnitId }
+            val moveInDate = existingTenancy?.moveInDate ?: DateUtils.todayIso()
+            val rentPaise = targetUnit?.monthlyRentPaise?.takeIf { it > 0L }
+                ?: existingTenancy?.monthlyRentPaise
+                ?: 0L
+            val initialReading = existingTenancy?.initialMeterReading ?: 0L
+            onDone(
+                repository.transferTenancyToAnotherRoom(
+                    landlordId = landlordId,
+                    tenancyId = tenancyId,
+                    targetPropertyId = targetPropertyId,
+                    targetUnitId = targetUnitId,
+                    moveInDate = moveInDate,
+                    monthlyRentPaise = rentPaise,
+                    initialMeterReading = initialReading,
+                    reason = reason
+                )
+            )
+        }
+    }
+
+    fun removeIncorrectTenancy(
+        tenancyId: String,
+        reason: String,
+        reversePaymentsFirst: Boolean,
+        onDone: (Result<Unit>) -> Unit
+    ) {
+        viewModelScope.launch {
+            onDone(
+                repository.removeIncorrectTenancy(
+                    landlordId = landlordId,
+                    tenancyId = tenancyId,
+                    reverseAndRemoveFinancials = reversePaymentsFirst,
+                    reason = reason
+                )
+            )
         }
     }
 
@@ -763,12 +912,111 @@ class RentBillBookViewModel(
         }
     }
 
+    fun recordReadingAndGenerateBill(
+        propertyId: String,
+        unitId: String,
+        tenancyId: String,
+        periodStart: String,
+        periodEnd: String,
+        previousReadingOverride: Long?,
+        currentReading: Long,
+        readingDate: String,
+        rentAmountOverridePaise: Long? = null,
+        photoUriString: String? = null,
+        photoFileName: String? = null,
+        photoMimeType: String? = null,
+        photoFileSize: Long = 0L,
+        onDone: (Result<Pair<MeterReadingEntity, BillEntity>>) -> Unit
+    ) {
+        viewModelScope.launch {
+            var docId: String? = null
+            if (!photoUriString.isNullOrBlank()) {
+                val docRes = repository.saveDocument(
+                    landlordId = landlordId,
+                    documentType = "METER_PHOTO",
+                    fileName = photoFileName ?: "meter_${periodStart}.jpg",
+                    localUriOrPath = photoUriString,
+                    mimeType = photoMimeType ?: "image/jpeg",
+                    fileSize = maxOf(1L, photoFileSize),
+                    propertyId = propertyId,
+                    unitId = unitId,
+                    tenancyId = tenancyId
+                )
+                docId = docRes.getOrNull()?.documentId
+            }
+            val currentState = uiState.value
+            val resolvedPreviousReading = previousReadingOverride ?: run {
+                val latestReading = currentState.meterReadings
+                    .filter { it.tenancyId == tenancyId }
+                    .maxWithOrNull(compareBy<MeterReadingEntity> { it.readingDate }.thenBy { it.createdAt })
+                val tenancy = currentState.tenancies.firstOrNull { it.tenancyId == tenancyId }
+                latestReading?.currentReading ?: tenancy?.initialMeterReading ?: 0L
+            }
+            val res = repository.recordReadingAndGenerateBill(
+                landlordId = landlordId,
+                propertyId = propertyId,
+                unitId = unitId,
+                tenancyId = tenancyId,
+                periodStart = periodStart,
+                periodEnd = periodEnd,
+                previousReading = resolvedPreviousReading,
+                currentReading = currentReading,
+                readingDate = readingDate,
+                rentAmountOverridePaise = rentAmountOverridePaise,
+                photoDocumentId = docId
+            )
+            onDone(res)
+        }
+    }
+
+    fun generateSeparateMonthlyBillsWithReadings(
+        propertyId: String,
+        unitId: String,
+        tenancyId: String,
+        entries: List<MonthlySplitReadingEntry>,
+        onDone: (Result<List<BillEntity>>) -> Unit
+    ) {
+        viewModelScope.launch {
+            onDone(
+                repository.generateSeparateMonthlyBillsWithReadings(
+                    landlordId = landlordId,
+                    propertyId = propertyId,
+                    unitId = unitId,
+                    tenancyId = tenancyId,
+                    entries = entries
+                )
+            )
+        }
+    }
+
+    fun checkBillDeletion(billId: String, onResult: (BillDeleteCheckResult) -> Unit) {
+        viewModelScope.launch {
+            onResult(repository.checkBillDeletion(landlordId, billId))
+        }
+    }
+
+    fun getBillDeleteImpact(billId: String, onResult: (EntityDeleteImpact) -> Unit) {
+        viewModelScope.launch {
+            onResult(repository.getBillDeleteImpact(landlordId, billId))
+        }
+    }
+
+    fun deleteBillCascade(
+        billId: String,
+        onDone: (Result<Unit>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.deleteBillCascade(landlordId, billId)
+            onDone(res)
+        }
+    }
+
     fun deleteUnpaidBill(
         billId: String,
         onDone: (Result<Unit>) -> Unit
     ) {
         viewModelScope.launch {
-            val res = repository.deleteUnpaidBill(landlordId, billId)
+            val res = repository.deleteBillCascade(landlordId, billId)
             onDone(res)
         }
     }
@@ -840,10 +1088,41 @@ class RentBillBookViewModel(
         }
     }
 
+    fun updatePaymentDetails(
+        paymentId: String,
+        paymentDate: String,
+        paymentMethod: String,
+        notes: String?,
+        onDone: (Result<PaymentEntity>) -> Unit
+    ) {
+        viewModelScope.launch {
+            onDone(repository.updatePaymentDetails(landlordId, paymentId, paymentDate, paymentMethod, notes))
+        }
+    }
+
     fun reversePayment(paymentId: String, reason: String, onDone: (Result<Unit>) -> Unit) {
         viewModelScope.launch {
             val res = repository.reversePayment(landlordId, paymentId, reason)
             onDone(res)
+        }
+    }
+
+    fun getPaymentDeleteImpact(paymentId: String, onResult: (EntityDeleteImpact) -> Unit) {
+        viewModelScope.launch {
+            onResult(repository.getPaymentDeleteImpact(landlordId, paymentId))
+        }
+    }
+
+    fun deletePaymentCascade(paymentId: String, onDone: (Result<Unit>) -> Unit) {
+        viewModelScope.launch {
+            val res = repository.deletePaymentCascade(landlordId, paymentId)
+            onDone(res)
+        }
+    }
+
+    fun getReadingDeleteImpact(readingId: String, onResult: (EntityDeleteImpact) -> Unit) {
+        viewModelScope.launch {
+            onResult(repository.getReadingDeleteImpact(landlordId, readingId))
         }
     }
 
@@ -910,6 +1189,29 @@ class RentBillBookViewModel(
                 profilePhotoPath = profilePhotoPath,
                 clearProfilePhoto = clearProfilePhoto
             )
+            onDone(res)
+        }
+    }
+
+    fun updateOwnerPaymentSettings(
+        ownerName: String?,
+        upiId: String?,
+        paymentInstructions: String?,
+        newQrSourceUriOrPath: String? = null,
+        removeQrImage: Boolean = false,
+        onDone: (Result<LandlordEntity>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                repository.updateOwnerPaymentSettings(
+                    landlordId = landlordId,
+                    ownerName = ownerName,
+                    upiId = upiId,
+                    paymentInstructions = paymentInstructions,
+                    newQrSourceUriOrPath = newQrSourceUriOrPath,
+                    removeQrImage = removeQrImage
+                )
+            }
             onDone(res)
         }
     }
@@ -1196,6 +1498,52 @@ class RentBillBookViewModel(
         }
     }
 
+    fun shareBillDirectWhatsApp(
+        context: Context,
+        bill: BillEntity,
+        onResult: (WhatsAppPdfShareResult, File, String, String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            val s = uiState.value
+            val lineItems = repository.getLineItemsForBill(landlordId, bill.billId)
+            val tenancy = s.tenancies.firstOrNull { it.tenancyId == bill.tenancyId }
+            val unit = s.units.firstOrNull { it.unitId == (tenancy?.unitId ?: bill.unitId) }
+                ?: s.units.firstOrNull { it.unitId == bill.unitId }
+            val property = s.properties.firstOrNull { it.propertyId == (unit?.propertyId ?: bill.propertyId) }
+            val tenant = s.tenants.firstOrNull { it.tenantId == (tenancy?.tenantId ?: bill.tenantId) }
+                ?: s.tenants.firstOrNull { it.tenantId == bill.tenantId }
+            val file = withContext(Dispatchers.IO) {
+                pdfService.generateBillPdf(
+                    landlord = s.landlord,
+                    property = property,
+                    unit = unit,
+                    tenant = tenant,
+                    bill = bill,
+                    lineItems = lineItems,
+                    allUnits = s.units,
+                    allProperties = s.properties,
+                    allBills = s.bills
+                )
+            }
+            val message = TenantCommunicationHelper.buildBillShareMessage(
+                billNumber = bill.billNumber,
+                unitName = unit?.unitName ?: bill.unitId,
+                propertyName = property?.propertyName,
+                tenantName = tenant?.fullName,
+                periodLabel = DateUtils.formatStoredBillPeriodLabel(bill.billingPeriodStart, bill.billingPeriodEnd),
+                totalPayableText = MoneyFormatter.formatPaise(bill.totalPayablePaise),
+                remainingText = MoneyFormatter.formatPaise(bill.remainingAmountPaise)
+            )
+            val result = TenantCommunicationHelper.sharePdfToTenantWhatsApp(
+                context = context,
+                pdfFile = file,
+                rawMobileNumber = tenant?.mobileNumber,
+                message = message
+            )
+            onResult(result, file, message, tenant?.tenantId)
+        }
+    }
+
     fun downloadBillPdf(bill: BillEntity) {
         viewModelScope.launch {
             val s = uiState.value
@@ -1244,10 +1592,65 @@ class RentBillBookViewModel(
                 allPayments = s.payments,
                 allBills = s.bills,
                 allUnits = s.units,
-                allProperties = s.properties
+                allProperties = s.properties,
+                autoSyncEnabled = s.securityPrefs.autoSyncEnabled
             )
             repository.updateReceiptPdfPath(landlordId, receipt.receiptId, file.name)
             pdfService.shareFile(file, "application/pdf", file.name, preferWhatsApp)
+        }
+    }
+
+    fun sharePaymentDirectWhatsApp(
+        context: Context,
+        payment: PaymentEntity,
+        receipt: ReceiptEntity,
+        onResult: (WhatsAppPdfShareResult, File, String, String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            val s = uiState.value
+            val bill = s.bills.firstOrNull { it.billId == payment.billId }
+            val tenancy = bill?.let { b -> s.tenancies.firstOrNull { it.tenancyId == b.tenancyId } }
+            val unit = s.units.firstOrNull { it.unitId == (bill?.unitId ?: tenancy?.unitId ?: payment.unitId) }
+                ?: s.units.firstOrNull { it.unitId == payment.unitId }
+            val property = s.properties.firstOrNull { it.propertyId == (unit?.propertyId ?: bill?.propertyId) }
+            val tenant = s.tenants.firstOrNull { it.tenantId == (tenancy?.tenantId ?: bill?.tenantId ?: payment.tenantId) }
+                ?: s.tenants.firstOrNull { it.tenantId == payment.tenantId }
+            val file = withContext(Dispatchers.IO) {
+                pdfService.generateReceiptPdf(
+                    landlord = s.landlord,
+                    property = property,
+                    unit = unit,
+                    tenant = tenant,
+                    bill = bill,
+                    payment = payment,
+                    receipt = receipt,
+                    allPayments = s.payments,
+                    allBills = s.bills,
+                    allUnits = s.units,
+                    allProperties = s.properties,
+                    autoSyncEnabled = s.securityPrefs.autoSyncEnabled
+                )
+            }
+            repository.updateReceiptPdfPath(landlordId, receipt.receiptId, file.name)
+            val message = TenantCommunicationHelper.buildReceiptShareMessage(
+                receiptNumber = receipt.receiptNumber,
+                unitName = unit?.unitName ?: payment.unitId,
+                propertyName = property?.propertyName,
+                tenantName = tenant?.fullName,
+                amountText = MoneyFormatter.formatPaise(payment.amountPaise),
+                paymentDateText = DateUtils.formatDisplayDate(payment.paymentDate),
+                paymentMethod = payment.paymentMethod,
+                periodLabel = bill?.takeIf {
+                    it.billingPeriodStart.isNotBlank() && it.billingPeriodEnd.isNotBlank()
+                }?.let { DateUtils.formatStoredBillPeriodLabel(it.billingPeriodStart, it.billingPeriodEnd) }
+            )
+            val result = TenantCommunicationHelper.sharePdfToTenantWhatsApp(
+                context = context,
+                pdfFile = file,
+                rawMobileNumber = tenant?.mobileNumber,
+                message = message
+            )
+            onResult(result, file, message, tenant?.tenantId)
         }
     }
 
@@ -1272,7 +1675,8 @@ class RentBillBookViewModel(
                 allPayments = s.payments,
                 allBills = s.bills,
                 allUnits = s.units,
-                allProperties = s.properties
+                allProperties = s.properties,
+                autoSyncEnabled = s.securityPrefs.autoSyncEnabled
             )
             repository.updateReceiptPdfPath(landlordId, receipt.receiptId, file.name)
             pdfService.savePdfToDownloads(file)
@@ -1323,8 +1727,14 @@ class RentBillBookViewModel(
     fun tenantFinancialSummary(tenantId: String?): FinancialReportSummary {
         val s = uiState.value
         val tenant = tenantId?.let { id -> s.tenants.firstOrNull { it.tenantId == id } }
-        val activeTcy = tenant?.let { t -> s.tenancies.firstOrNull { it.tenantId == t.tenantId && it.tenancyStatus == "ACTIVE" } }
-        val unitLabel = activeTcy?.let { tcy -> s.units.firstOrNull { it.unitId == tcy.unitId }?.unitName }
+        val activeTcys = tenant?.let { t ->
+            s.tenancies.filter { it.tenantId == t.tenantId && it.tenancyStatus == "ACTIVE" }
+        }.orEmpty()
+        val unitLabel = activeTcys
+            .mapNotNull { tcy -> s.units.firstOrNull { it.unitId == tcy.unitId }?.unitName }
+            .distinct()
+            .joinToString(", ")
+            .ifBlank { null }
         return BillingEngine.buildTenantFinancialSummary(tenant, unitLabel, s.bills, s.payments, s.allocations)
     }
 
@@ -1376,13 +1786,18 @@ class RentBillBookViewModel(
         val s = uiState.value
         val unitsById = s.units.associateBy { it.unitId }
         return s.tenants.map { t ->
-            val activeTcy = s.tenancies.firstOrNull { it.tenantId == t.tenantId && it.tenancyStatus == "ACTIVE" }
+            val activeTcys = s.tenancies.filter { it.tenantId == t.tenantId && it.tenancyStatus == "ACTIVE" }
+            val activeUnitNames = activeTcys
+                .mapNotNull { unitsById[it.unitId]?.unitName }
+                .distinct()
+                .joinToString(", ")
+                .ifBlank { "Moved Out / Unassigned" }
             val tBills = s.bills.filter { it.tenantId == t.tenantId }
             val tPayments = s.payments.filter { it.tenantId == t.tenantId && (it.paymentStatus == "ACCEPTED" || it.paymentStatus == "PENDING") }
             TenantReportRow(
                 tenantId = t.tenantId,
                 tenantName = t.fullName,
-                unitLabel = activeTcy?.let { unitsById[it.unitId]?.unitName } ?: "Moved Out / Unassigned",
+                unitLabel = activeUnitNames,
                 collectedPaise = tPayments.sumOf { it.amountPaise },
                 outstandingPaise = BillingEngine.computeTenantOutstandingPaise(tBills, s.allocations),
                 paymentCount = tPayments.size

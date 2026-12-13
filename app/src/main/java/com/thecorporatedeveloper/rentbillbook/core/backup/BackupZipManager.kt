@@ -200,6 +200,7 @@ class BackupZipManager(
             "agreements",
             "meter_readings",
             "payment_proofs",
+            "payment_qr",
             "other_documents"
         )
 
@@ -778,6 +779,7 @@ class BackupZipManager(
             val restoredPropPhotoFiles = mutableMapOf<String, File>() // propertyId -> local File
             val restoredTenantPhotoFiles = mutableMapOf<String, File>() // tenantId -> local File
             var restoredLandlordPhotoFile: File? = null
+            var restoredOwnerPaymentQr: AttachmentStorageManager.PersistedQrImage? = null
             val restoredReceiptPdfFiles = mutableMapOf<String, File>() // receiptId -> local File
 
             onProgress(
@@ -890,6 +892,23 @@ class BackupZipManager(
                             )
                             if (persisted != null) restoredLandlordPhotoFile = persisted
                         }
+                        "OWNER_PAYMENT_QR" -> {
+                            val persisted = AttachmentStorageManager.persistOwnerPaymentQrBytes(
+                                context = context,
+                                landlordId = landlordId,
+                                bytes = bytes
+                            ).getOrNull()
+                            if (persisted != null) {
+                                restoredOwnerPaymentQr = persisted
+                            } else {
+                                missingOrFailed += MissingAttachmentReport(
+                                    attachmentId = entry.attachmentId,
+                                    fileName = entry.originalFilename,
+                                    category = entry.fileCategory,
+                                    reason = "Unable to persist restored Payment QR image to local app storage."
+                                )
+                            }
+                        }
                         "RECEIPT_PDF" -> {
                             val receiptId = entry.receiptId ?: entry.attachmentId.removePrefix("receipt_pdf_")
                             val docId = "rcpt_$receiptId"
@@ -964,6 +983,7 @@ class BackupZipManager(
                 restoredPropPhotoFiles = restoredPropPhotoFiles,
                 restoredTenantPhotoFiles = restoredTenantPhotoFiles,
                 restoredLandlordPhotoFile = restoredLandlordPhotoFile,
+                restoredOwnerPaymentQr = restoredOwnerPaymentQr,
                 restoredReceiptPdfFiles = restoredReceiptPdfFiles
             )
 
@@ -988,13 +1008,16 @@ class BackupZipManager(
             val verifiedInDb = verifyRestoredCountsInDb(landlordId, backupRoot, mode)
             val reconciliation = buildLocalReconciliationReport(landlordId)
             val totalRestored = restoredCounts.totalCoreRecords
+            val totalRestoredAttachments = restoredDocFiles.size + restoredPropPhotoFiles.size +
+                restoredTenantPhotoFiles.size + (if (restoredLandlordPhotoFile != null) 1 else 0) +
+                (if (restoredOwnerPaymentQr != null) 1 else 0) + restoredReceiptPdfFiles.size
 
             onProgress(
                 BackupOperationProgress(
                     phase = BackupProgressPhase.COMPLETED,
                     completedItems = 1,
                     totalItems = 1,
-                    message = "Restore completed ($totalRestored records, ${restoredDocFiles.size + restoredPropPhotoFiles.size + restoredTenantPhotoFiles.size} attachments)."
+                    message = "Restore completed ($totalRestored records, $totalRestoredAttachments attachments)."
                 )
             )
 
@@ -1005,9 +1028,7 @@ class BackupZipManager(
                     restoredCounts = restoredCounts,
                     totalRestoredRecords = totalRestored,
                     attachmentsExpected = manifestEntries.size.coerceAtLeast(restoredDocFiles.size),
-                    attachmentsRestored = restoredDocFiles.size + restoredPropPhotoFiles.size +
-                        restoredTenantPhotoFiles.size + (if (restoredLandlordPhotoFile != null) 1 else 0) +
-                        restoredReceiptPdfFiles.size,
+                    attachmentsRestored = totalRestoredAttachments,
                     attachmentsUploadedToCloud = 0,
                     attachmentsQueuedForCloud = 0,
                     missingOrFailedAttachments = missingOrFailed,
@@ -1156,6 +1177,7 @@ class BackupZipManager(
                 restoredPropPhotoFiles = recoveredPropPhotoFiles,
                 restoredTenantPhotoFiles = recoveredTenantPhotoFiles,
                 restoredLandlordPhotoFile = null,
+                restoredOwnerPaymentQr = null,
                 restoredReceiptPdfFiles = emptyMap()
             )
 
@@ -1210,6 +1232,7 @@ class BackupZipManager(
         restoredPropPhotoFiles: Map<String, File>,
         restoredTenantPhotoFiles: Map<String, File>,
         restoredLandlordPhotoFile: File?,
+        restoredOwnerPaymentQr: AttachmentStorageManager.PersistedQrImage? = null,
         restoredReceiptPdfFiles: Map<String, File>
     ): BackupRecordCounts {
         var counts = BackupRecordCounts()
@@ -1219,26 +1242,133 @@ class BackupZipManager(
                 clearLandlordBusinessTablesOnly(landlordId)
             }
 
-            // Optional landlord profile non-secret metadata restore (never overwrite PIN hashes/salts)
-            root.optJSONObject("landlord")?.let { lJson ->
+            // Optional landlord profile & Payment QR non-secret metadata restore (never overwrite PIN hashes/salts)
+            val lJson = root.optJSONObject("landlord")
+            val qrJson = root.optJSONObject("paymentQrSettings")
+            if (lJson != null || qrJson != null || restoredOwnerPaymentQr != null) {
                 val existingLandlord = db.landlordDao().getLandlord(landlordId)
-                val restoredPhoto = restoredLandlordPhotoFile?.absolutePath
-                    ?: lJson.optString("profilePhotoPath").ifBlank { null }
-                    ?: existingLandlord?.profilePhotoPath
                 if (existingLandlord != null) {
-                    db.landlordDao().upsert(
-                        existingLandlord.copy(
-                            fullName = if (mode == RestoreMode.OVERWRITE_EXISTING) {
-                                lJson.optString("fullName").ifBlank { existingLandlord.fullName }
-                            } else {
-                                existingLandlord.fullName
-                            },
-                            phone = lJson.optString("phone").ifBlank { null } ?: existingLandlord.phone,
-                            profilePhotoPath = restoredPhoto,
-                            preferredLanguage = lJson.optString("preferredLanguage").ifBlank { existingLandlord.preferredLanguage },
-                            updatedAt = System.currentTimeMillis()
-                        )
+                    fun optPaymentStr(key: String): String? {
+                        val fromLandlord = lJson?.takeIf { it.has(key) && !it.isNull(key) }
+                            ?.optString(key)?.trim()?.ifBlank { null }
+                        if (fromLandlord != null) return fromLandlord
+                        return qrJson?.takeIf { it.has(key) && !it.isNull(key) }
+                            ?.optString(key)?.trim()?.ifBlank { null }
+                    }
+
+                    val backupOwnerName = optPaymentStr("paymentOwnerName")
+                    val backupUpiId = optPaymentStr("paymentUpiId")
+                    val backupInstructions = optPaymentStr("paymentInstructions")
+
+                    val finalOwnerName = if (mode == RestoreMode.OVERWRITE_EXISTING) {
+                        backupOwnerName
+                    } else {
+                        existingLandlord.paymentOwnerName ?: backupOwnerName
+                    }
+                    val finalUpiId = if (mode == RestoreMode.OVERWRITE_EXISTING) {
+                        backupUpiId
+                    } else {
+                        existingLandlord.paymentUpiId ?: backupUpiId
+                    }
+                    val finalInstructions = if (mode == RestoreMode.OVERWRITE_EXISTING) {
+                        backupInstructions
+                    } else {
+                        existingLandlord.paymentInstructions ?: backupInstructions
+                    }
+
+                    val (finalQrPath, finalQrName, finalQrMime, finalQrSize, finalQrSha) = when {
+                        restoredOwnerPaymentQr != null && (mode == RestoreMode.OVERWRITE_EXISTING || existingLandlord.paymentQrImagePath.isNullOrBlank()) -> {
+                            listOf(
+                                restoredOwnerPaymentQr.file.absolutePath,
+                                restoredOwnerPaymentQr.fileName,
+                                restoredOwnerPaymentQr.mimeType,
+                                restoredOwnerPaymentQr.fileSizeBytes,
+                                restoredOwnerPaymentQr.sha256
+                            )
+                        }
+                        mode == RestoreMode.OVERWRITE_EXISTING -> {
+                            // Clear any stale local QR files if overwrite backup had no QR image
+                            AttachmentStorageManager.deleteOwnerPaymentQrFiles(context, landlordId)
+                            listOf(null, null, null, null, null)
+                        }
+                        else -> {
+                            listOf(
+                                existingLandlord.paymentQrImagePath,
+                                existingLandlord.paymentQrFileName,
+                                existingLandlord.paymentQrMimeType,
+                                existingLandlord.paymentQrFileSize,
+                                existingLandlord.paymentQrSha256
+                            )
+                        }
+                    }
+
+                    val restoredPhoto = restoredLandlordPhotoFile?.absolutePath
+                        ?: lJson?.optString("profilePhotoPath")?.ifBlank { null }
+                        ?: existingLandlord.profilePhotoPath
+
+                    val updatedLandlord = existingLandlord.copy(
+                        fullName = if (mode == RestoreMode.OVERWRITE_EXISTING) {
+                            lJson?.optString("fullName")?.ifBlank { existingLandlord.fullName }
+                                ?: existingLandlord.fullName
+                        } else {
+                            existingLandlord.fullName
+                        },
+                        phone = lJson?.optString("phone")?.ifBlank { null } ?: existingLandlord.phone,
+                        profilePhotoPath = restoredPhoto,
+                        preferredLanguage = lJson?.optString("preferredLanguage")?.ifBlank { existingLandlord.preferredLanguage }
+                            ?: existingLandlord.preferredLanguage,
+                        paymentOwnerName = finalOwnerName,
+                        paymentUpiId = finalUpiId,
+                        paymentInstructions = finalInstructions,
+                        paymentQrImagePath = finalQrPath as? String,
+                        paymentQrFileName = finalQrName as? String,
+                        paymentQrMimeType = finalQrMime as? String,
+                        paymentQrFileSize = finalQrSize as? Long,
+                        paymentQrSha256 = finalQrSha as? String,
+                        updatedAt = System.currentTimeMillis()
                     )
+                    db.landlordDao().upsert(updatedLandlord)
+
+                    enqueueSyncInTx(landlordId, "LANDLORD", landlordId, "UPDATE", JSONObject().apply {
+                        put("fullName", updatedLandlord.fullName)
+                        put("email", updatedLandlord.email)
+                        put("phone", updatedLandlord.phone ?: JSONObject.NULL)
+                        put("preferredLanguage", updatedLandlord.preferredLanguage)
+                        put("accountStatus", updatedLandlord.accountStatus)
+                        put("paymentOwnerName", updatedLandlord.paymentOwnerName ?: JSONObject.NULL)
+                        put("paymentUpiId", updatedLandlord.paymentUpiId ?: JSONObject.NULL)
+                        put("paymentInstructions", updatedLandlord.paymentInstructions ?: JSONObject.NULL)
+                        put("paymentQrFileName", updatedLandlord.paymentQrFileName ?: JSONObject.NULL)
+                        put("paymentQrMimeType", updatedLandlord.paymentQrMimeType ?: JSONObject.NULL)
+                        put("paymentQrFileSize", updatedLandlord.paymentQrFileSize ?: JSONObject.NULL)
+                        put("paymentQrSha256", updatedLandlord.paymentQrSha256 ?: JSONObject.NULL)
+                    })
+                }
+            }
+
+            // Precompute fallback property electricity rate for V1 backups lacking defaultElectricityRatePaise
+            val v1FallbackRateByProp = HashMap<String, Long>()
+            val ratesPreviewArr = root.optJSONArray("rateHistory") ?: JSONArray()
+            val latestPropRateTime = HashMap<String, String>()
+            for (i in 0 until ratesPreviewArr.length()) {
+                val r = ratesPreviewArr.getJSONObject(i)
+                if (r.optString("rateType") == "PROPERTY_DEFAULT" && r.optLong("amountPaise", 0L) > 0L) {
+                    val pid = r.optString("propertyId")
+                    val eff = r.optString("effectiveFrom")
+                    if (pid.isNotBlank() && eff >= (latestPropRateTime[pid] ?: "")) {
+                        latestPropRateTime[pid] = eff
+                        v1FallbackRateByProp[pid] = r.optLong("amountPaise", 0L)
+                    }
+                }
+            }
+            val unitsPreviewArr = root.optJSONArray("units") ?: JSONArray()
+            val unitRatesByProp = HashMap<String, MutableSet<Long>>()
+            for (i in 0 until unitsPreviewArr.length()) {
+                val u = unitsPreviewArr.getJSONObject(i)
+                val pid = u.optString("propertyId")
+                val rate = u.optLong("electricityRatePaise", 0L)
+                if (pid.isNotBlank() && rate > 0L) {
+                    unitRatesByProp.getOrPut(pid) { HashSet() }.add(rate)
                 }
             }
 
@@ -1252,6 +1382,15 @@ class BackupZipManager(
                 if (existing == null || mode == RestoreMode.OVERWRITE_EXISTING) {
                     val photoPath = restoredPropPhotoFiles[id]?.absolutePath
                         ?: p.optString("photoPath").ifBlank { null }
+                    val explicitRate = if (p.has("defaultElectricityRatePaise") && !p.isNull("defaultElectricityRatePaise")) {
+                        p.optLong("defaultElectricityRatePaise", 0L)
+                    } else 0L
+                    val derivedRate = when {
+                        explicitRate > 0L -> explicitRate
+                        (v1FallbackRateByProp[id] ?: 0L) > 0L -> v1FallbackRateByProp[id] ?: 0L
+                        unitRatesByProp[id]?.size == 1 -> unitRatesByProp[id]!!.first()
+                        else -> 0L
+                    }
                     val entity = PropertyEntity(
                         propertyId = id,
                         landlordId = landlordId,
@@ -1260,6 +1399,7 @@ class BackupZipManager(
                         propertyType = p.optString("propertyType", "Residential Building"),
                         totalUnits = p.optInt("totalUnits", 0),
                         floorCount = if (p.has("floorCount") && !p.isNull("floorCount")) p.getInt("floorCount") else null,
+                        defaultElectricityRatePaise = maxOf(0L, derivedRate),
                         photoPath = photoPath,
                         notes = p.optString("notes").ifBlank { null },
                         createdAt = p.optLong("createdAt", System.currentTimeMillis()),
@@ -1272,6 +1412,7 @@ class BackupZipManager(
                         put("address", entity.address)
                         put("propertyType", entity.propertyType)
                         put("totalUnits", entity.totalUnits)
+                        put("defaultElectricityRatePaise", entity.defaultElectricityRatePaise)
                         if (entity.floorCount != null) put("floorCount", entity.floorCount)
                         if (entity.photoPath != null) put("photoPath", entity.photoPath)
                         if (entity.notes != null) put("notes", entity.notes)
@@ -1303,6 +1444,7 @@ class BackupZipManager(
                         meterNumber = u.optString("meterNumber").ifBlank { null },
                         occupancyStatus = u.optString("occupancyStatus", "VACANT"),
                         notes = u.optString("notes").ifBlank { null },
+                        isActive = u.optBoolean("isActive", true),
                         createdAt = u.optLong("createdAt", System.currentTimeMillis()),
                         updatedAt = u.optLong("updatedAt", System.currentTimeMillis())
                     )
@@ -1317,6 +1459,7 @@ class BackupZipManager(
                         put("meterApplicable", entity.meterApplicable)
                         if (entity.meterNumber != null) put("meterNumber", entity.meterNumber)
                         put("occupancyStatus", entity.occupancyStatus)
+                        put("active", entity.isActive)
                     })
                     unitCount++
                 }
@@ -1362,6 +1505,7 @@ class BackupZipManager(
                         memberCount = t.optInt("memberCount", 1),
                         profilePhotoPath = photoPath,
                         notes = t.optString("notes").ifBlank { null },
+                        isActive = t.optBoolean("isActive", true),
                         createdAt = t.optLong("createdAt", System.currentTimeMillis()),
                         updatedAt = t.optLong("updatedAt", System.currentTimeMillis())
                     )
@@ -1373,6 +1517,7 @@ class BackupZipManager(
                         put("memberCount", entity.memberCount)
                         if (entity.profilePhotoPath != null) put("profilePhotoPath", entity.profilePhotoPath)
                         if (entity.notes != null) put("notes", entity.notes)
+                        put("active", entity.isActive)
                     })
                     tenantCount++
                 } else if (restoredTenantPhotoFiles.containsKey(id) && existing.profilePhotoPath.isNullOrBlank()) {
@@ -1507,18 +1652,19 @@ class BackupZipManager(
                 }
             }
 
-            // Identify tenants that have active restored payments so newly created bills on Firestore
-            // start in clean pre-payment state and receive exact balances atomically as each restored
-            // payment + allocation syncs chronologically.
+            // Identify units (and tenants) that have active restored payments so newly created bills on Firestore
+            // start in clean pre-payment state and receive exact balances atomically per room/tenancy.
             val paymentsArr = root.optJSONArray("payments") ?: JSONArray()
-            val tenantsWithRestoredPayments = HashSet<String>()
+            val unitsWithRestoredPayments = HashSet<String>()
+            val billsWithRestoredPayments = HashSet<String>()
             for (i in 0 until paymentsArr.length()) {
                 val pObj = paymentsArr.getJSONObject(i)
                 val pStatus = pObj.optString("paymentStatus", "ACCEPTED")
                 if (!pStatus.equals("REVERSED", ignoreCase = true) &&
                     !pStatus.equals("REJECTED", ignoreCase = true)
                 ) {
-                    tenantsWithRestoredPayments.add(pObj.getString("tenantId"))
+                    unitsWithRestoredPayments.add(pObj.optString("unitId"))
+                    billsWithRestoredPayments.add(pObj.optString("billId"))
                 }
             }
 
@@ -1559,7 +1705,7 @@ class BackupZipManager(
                         updatedAt = b.optLong("updatedAt", System.currentTimeMillis())
                     )
                     db.billingPaymentDao().upsertBill(entity)
-                    val replayPaymentsOnCloud = entity.tenantId in tenantsWithRestoredPayments
+                    val replayPaymentsOnCloud = entity.unitId in unitsWithRestoredPayments || entity.billId in billsWithRestoredPayments
                     val cloudInitialPaid = if (replayPaymentsOnCloud) 0L else entity.totalPaidPaise
                     val cloudInitialRemaining = if (replayPaymentsOnCloud) entity.totalPayablePaise else entity.remainingAmountPaise
                     val cloudInitialStatus = if (replayPaymentsOnCloud) "NOT_PAID" else entity.status
@@ -2199,6 +2345,33 @@ class BackupZipManager(
             )
         }
 
+        // 4b. Owner Payment UPI QR Code image (stored strictly locally, bundled in ZIP backup)
+        landlord?.let { owner ->
+            val qrFile = AttachmentStorageManager.findOwnerPaymentQrFile(
+                context = context,
+                landlordId = landlordId,
+                storedPath = owner.paymentQrImagePath
+            )
+            val qrPath = qrFile?.absolutePath ?: owner.paymentQrImagePath?.trim()?.ifBlank { null }
+            if (qrPath != null) {
+                val fileName = owner.paymentQrFileName?.takeIf { it.isNotBlank() }
+                    ?: qrFile?.name
+                    ?: qrPath.substringAfterLast('/').ifBlank { "owner_payment_qr_${landlordId}.png" }
+                val mime = owner.paymentQrMimeType?.takeIf { it.isNotBlank() }
+                    ?: AttachmentStorageManager.inferMimeType(fileName, "image/png")
+                list += AttachmentCandidate(
+                    attachmentId = "owner_payment_qr_$landlordId",
+                    sourceType = "OWNER_PAYMENT_QR",
+                    documentId = null,
+                    fileName = fileName,
+                    fileCategory = "payment_qr",
+                    mimeType = mime,
+                    localSourcePath = qrPath,
+                    cloudPath = null
+                )
+            }
+        }
+
         // 5. Generated receipt PDFs with non-null storage paths
         receipts.forEach { rc ->
             val pdfPath = rc.pdfStoragePath?.trim()?.ifBlank { null } ?: return@forEach
@@ -2238,6 +2411,9 @@ class BackupZipManager(
             )
             "LANDLORD_PHOTO" -> AttachmentStorageManager.findReadableLocalFileForPath(
                 context, candidate.localSourcePath, "landlord_avatar", landlordId
+            )
+            "OWNER_PAYMENT_QR" -> AttachmentStorageManager.findOwnerPaymentQrFile(
+                context, landlordId, candidate.localSourcePath
             )
             else -> candidate.localSourcePath?.let { AttachmentStorageManager.resolveDirectLocalFile(context, it) }
         }
@@ -2480,9 +2656,34 @@ class BackupZipManager(
                 if (landlord.profilePhotoPath != null) put("profilePhotoPath", landlord.profilePhotoPath)
                 put("preferredLanguage", landlord.preferredLanguage)
                 put("accountStatus", landlord.accountStatus)
+                if (landlord.paymentOwnerName != null) put("paymentOwnerName", landlord.paymentOwnerName)
+                if (landlord.paymentUpiId != null) put("paymentUpiId", landlord.paymentUpiId)
+                if (landlord.paymentInstructions != null) put("paymentInstructions", landlord.paymentInstructions)
+                if (landlord.paymentQrFileName != null) put("paymentQrFileName", landlord.paymentQrFileName)
+                if (landlord.paymentQrMimeType != null) put("paymentQrMimeType", landlord.paymentQrMimeType)
+                if (landlord.paymentQrFileSize != null) put("paymentQrFileSize", landlord.paymentQrFileSize)
+                if (landlord.paymentQrSha256 != null) put("paymentQrSha256", landlord.paymentQrSha256)
                 put("createdAt", landlord.createdAt)
                 put("updatedAt", landlord.updatedAt)
             })
+            val hasPaymentSettings = listOf(
+                landlord.paymentOwnerName,
+                landlord.paymentUpiId,
+                landlord.paymentInstructions,
+                landlord.paymentQrFileName,
+                landlord.paymentQrSha256
+            ).any { !it.isNullOrBlank() }
+            if (hasPaymentSettings) {
+                root.put("paymentQrSettings", JSONObject().apply {
+                    if (landlord.paymentOwnerName != null) put("paymentOwnerName", landlord.paymentOwnerName)
+                    if (landlord.paymentUpiId != null) put("paymentUpiId", landlord.paymentUpiId)
+                    if (landlord.paymentInstructions != null) put("paymentInstructions", landlord.paymentInstructions)
+                    if (landlord.paymentQrFileName != null) put("paymentQrFileName", landlord.paymentQrFileName)
+                    if (landlord.paymentQrMimeType != null) put("paymentQrMimeType", landlord.paymentQrMimeType)
+                    if (landlord.paymentQrFileSize != null) put("paymentQrFileSize", landlord.paymentQrFileSize)
+                    if (landlord.paymentQrSha256 != null) put("paymentQrSha256", landlord.paymentQrSha256)
+                })
+            }
         }
 
         val devicesArr = JSONArray()
@@ -2507,6 +2708,7 @@ class BackupZipManager(
                 put("address", p.address)
                 put("propertyType", p.propertyType)
                 put("totalUnits", p.totalUnits)
+                put("defaultElectricityRatePaise", p.defaultElectricityRatePaise)
                 if (p.floorCount != null) put("floorCount", p.floorCount)
                 if (p.photoPath != null) put("photoPath", p.photoPath)
                 if (p.notes != null) put("notes", p.notes)
@@ -2531,6 +2733,7 @@ class BackupZipManager(
                 if (u.meterNumber != null) put("meterNumber", u.meterNumber)
                 put("occupancyStatus", u.occupancyStatus)
                 if (u.notes != null) put("notes", u.notes)
+                put("isActive", u.isActive)
                 put("createdAt", u.createdAt)
                 put("updatedAt", u.updatedAt)
             })
@@ -2559,6 +2762,7 @@ class BackupZipManager(
                 put("memberCount", t.memberCount)
                 if (t.profilePhotoPath != null) put("profilePhotoPath", t.profilePhotoPath)
                 if (t.notes != null) put("notes", t.notes)
+                put("isActive", t.isActive)
                 put("createdAt", t.createdAt)
                 put("updatedAt", t.updatedAt)
             })

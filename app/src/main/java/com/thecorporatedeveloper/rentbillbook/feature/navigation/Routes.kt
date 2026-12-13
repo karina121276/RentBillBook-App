@@ -16,18 +16,22 @@ object Routes {
     const val PROPERTY_DETAILS = "property_details/{propertyId}" // 07
     const val ADD_EDIT_PROPERTY = "add_edit_property?propertyId={propertyId}" // 08
 
-    // C. Units & Tenants (Screens 09-12)
+    // C. Units, Rooms & Tenants (Screens 09-12)
     const val WIDGET_SELECT_PROPERTY = "__select_property__"
+    const val ROOMS = "rooms"                                   // V2 Rooms tab root
     const val UNIT_LIST = "unit_list/{propertyId}"              // 09
     const val UNIT_DETAILS = "unit_details/{unitId}"            // 09b
     const val ADD_EDIT_UNIT = "add_edit_unit/{propertyId}?unitId={unitId}" // 10
+    const val BULK_CREATE_UNITS = "bulk_create_units?propertyId={propertyId}" // V2 Bulk room creation
     const val TENANT_LIST = "tenant_list?propertyId={propertyId}" // 11
     const val TENANT_DETAILS = "tenant_details/{tenantId}"      // 12
 
     // D. Tenant & Tenancy Management (Screens 13-16)
     const val ADD_EDIT_TENANT = "add_edit_tenant?tenantId={tenantId}&propertyId={propertyId}" // 13
+    const val BULK_ADD_TENANTS = "bulk_add_tenants" // V1.0.3 Bulk add tenants
     const val TENANT_DOCUMENTS = "tenant_documents/{tenantId}"  // 14
     const val ADD_EDIT_TENANCY = "add_edit_tenancy?tenantId={tenantId}&unitId={unitId}&propertyId={propertyId}&tenancyId={tenancyId}&focusUnitChange={focusUnitChange}" // 15
+    const val CORRECT_TENANCY = "correct_tenancy/{tenancyId}"   // V2 Correct / Remove Tenancy
     const val MOVE_OUT = "move_out/{tenancyId}"                 // 16
 
     // E. Electricity Management (Screens 17-20)
@@ -37,7 +41,8 @@ object Routes {
     const val ELECTRICITY_RATE = "electricity_rate?propertyId={propertyId}&unitId={unitId}" // 20
 
     // F. Bill Management (Screens 21-24)
-    const val BILL_LIST = "bill_list?propertyId={propertyId}&tenantId={tenantId}" // 21 (also Payments tab root)
+    const val BILL_LIST = "bill_list?propertyId={propertyId}&tenantId={tenantId}" // 21
+    const val RECORD_READING_AND_BILL = "record_reading_and_bill?propertyId={propertyId}&unitId={unitId}&tenancyId={tenancyId}" // V2 Unified reading + bill
     const val GENERATE_INDIVIDUAL_BILL = "generate_individual_bill?propertyId={propertyId}&tenancyId={tenancyId}&yearMonth={yearMonth}" // 22
     const val GENERATE_BULK_BILLS = "generate_bulk_bills?propertyId={propertyId}" // 23
     const val BILL_DETAILS = "bill_details/{billId}"            // 24
@@ -63,6 +68,7 @@ object Routes {
     // J. Settings & Profile (Screens 37-41)
     const val SETTINGS = "settings"                             // 37
     const val LANDLORD_PROFILE = "landlord_profile"             // 38
+    const val PAYMENT_QR_SETTINGS = "payment_qr_settings"       // 38b
     const val SECURITY_PIN_SETTINGS = "security_pin_settings"   // 39
     const val DEVICE_MANAGEMENT = "device_management"           // 40
     const val BACKUP_RESTORE = "backup_restore"                 // 41
@@ -80,6 +86,8 @@ object Routes {
     fun unitDetails(unitId: String) = "unit_details/$unitId"
     fun addEditUnit(propertyId: String, unitId: String? = null) =
         if (unitId.isNullOrBlank()) "add_edit_unit/$propertyId" else "add_edit_unit/$propertyId?unitId=$unitId"
+    fun bulkCreateUnits(propertyId: String? = null) =
+        if (propertyId.isNullOrBlank()) "bulk_create_units" else "bulk_create_units?propertyId=$propertyId"
     fun tenantList(propertyId: String? = null) =
         if (propertyId.isNullOrBlank()) "tenant_list" else "tenant_list?propertyId=$propertyId"
     fun tenantDetails(tenantId: String) = "tenant_details/$tenantId"
@@ -107,7 +115,20 @@ object Routes {
         }
         return if (params.isEmpty()) "add_edit_tenancy" else "add_edit_tenancy?${params.joinToString("&")}"
     }
+    fun correctTenancy(tenancyId: String) = "correct_tenancy/$tenancyId"
     fun moveOut(tenancyId: String) = "move_out/$tenancyId"
+    fun recordReadingAndBill(
+        propertyId: String? = null,
+        unitId: String? = null,
+        tenancyId: String? = null
+    ): String {
+        val params = buildList {
+            if (!propertyId.isNullOrBlank()) add("propertyId=$propertyId")
+            if (!unitId.isNullOrBlank()) add("unitId=$unitId")
+            if (!tenancyId.isNullOrBlank()) add("tenancyId=$tenancyId")
+        }
+        return if (params.isEmpty()) "record_reading_and_bill" else "record_reading_and_bill?${params.joinToString("&")}"
+    }
     fun electricityReadings(propertyId: String? = null) =
         if (propertyId.isNullOrBlank()) "electricity_readings" else "electricity_readings?propertyId=$propertyId"
     fun recordReading(propertyId: String? = null, unitId: String? = null): String {

@@ -14,7 +14,15 @@ data class LandlordEntity(
     val preferredLanguage: String = "en",
     val createdAt: Long,
     val updatedAt: Long,
-    val accountStatus: String = "ACTIVE"
+    val accountStatus: String = "ACTIVE",
+    val paymentOwnerName: String? = null,
+    val paymentUpiId: String? = null,
+    val paymentInstructions: String? = null,
+    val paymentQrImagePath: String? = null,
+    val paymentQrFileName: String? = null,
+    val paymentQrMimeType: String? = null,
+    val paymentQrFileSize: Long? = null,
+    val paymentQrSha256: String? = null
 )
 
 @Entity(
@@ -48,7 +56,8 @@ data class PropertyEntity(
     val notes: String? = null,
     val createdAt: Long,
     val updatedAt: Long,
-    val isActive: Boolean = true
+    val isActive: Boolean = true,
+    val defaultElectricityRatePaise: Long = 0L
 )
 
 @Entity(
@@ -69,7 +78,8 @@ data class UnitEntity(
     val occupancyStatus: String = "VACANT", // VACANT, OCCUPIED
     val notes: String? = null,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val isActive: Boolean = true
 )
 
 @Entity(
@@ -86,7 +96,8 @@ data class TenantEntity(
     val profilePhotoPath: String? = null,
     val notes: String? = null,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val isActive: Boolean = true
 )
 
 @Entity(

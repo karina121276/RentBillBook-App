@@ -499,7 +499,10 @@ class FirestoreSyncService(
                 return Result.success(Unit)
             }
 
-            if (item.entityType == "BILL" && item.operationType == "UPDATE" && !json.optBoolean("isCorrection", false)) {
+            if (item.entityType == "BILL" && item.operationType == "UPDATE" &&
+                !json.optBoolean("isCorrection", false) &&
+                !json.optBoolean("isTenantReassignment", false)
+            ) {
                 reconcileBillBalanceOnServer(landlordId, item.entityId)
                 return Result.success(Unit)
             }
@@ -572,8 +575,8 @@ class FirestoreSyncService(
             if (existingSnap.getString("tenancyStatus") != "MOVED_OUT") {
                 true
             } else {
-                // Past tenancies permit move-out date / notes corrections only
-                json.has("moveOutDate") || json.has("notes")
+                // Past tenancies permit move-out date / notes / tenant reassignment corrections
+                json.has("moveOutDate") || json.has("notes") || json.has("tenantId")
             }
         }
         "PAYMENT" -> existingSnap.getString("paymentStatus") != "REVERSED"
@@ -582,7 +585,9 @@ class FirestoreSyncService(
         } else {
             true
         }
-        "BILL" -> if (json.optBoolean("isCorrection", false)) {
+        "BILL" -> if (json.optBoolean("isTenantReassignment", false)) {
+            true
+        } else if (json.optBoolean("isCorrection", false)) {
             (existingSnap.getLong("totalPaidPaise") ?: 0L) == 0L
         } else {
             true
@@ -607,6 +612,24 @@ class FirestoreSyncService(
                     put("email", l.email)
                     (patch.optNonBlank("phone") ?: l.phone)?.let { put("phone", it) }
                     (patch.optNonBlank("profilePhotoPath") ?: l.profilePhotoPath)?.let { put("profilePhotoPath", it) }
+                    val payOwner = if (patch.has("paymentOwnerName")) patch.optNonBlank("paymentOwnerName") else l.paymentOwnerName
+                    payOwner?.let { put("paymentOwnerName", it) }
+                    val payUpi = if (patch.has("paymentUpiId")) patch.optNonBlank("paymentUpiId") else l.paymentUpiId
+                    payUpi?.let { put("paymentUpiId", it) }
+                    val payInstr = if (patch.has("paymentInstructions")) patch.optNonBlank("paymentInstructions") else l.paymentInstructions
+                    payInstr?.let { put("paymentInstructions", it) }
+                    val qrFile = if (patch.has("paymentQrFileName")) patch.optNonBlank("paymentQrFileName") else l.paymentQrFileName
+                    qrFile?.let { put("paymentQrFileName", it) }
+                    val qrMime = if (patch.has("paymentQrMimeType")) patch.optNonBlank("paymentQrMimeType") else l.paymentQrMimeType
+                    qrMime?.let { put("paymentQrMimeType", it) }
+                    val qrSize = if (patch.has("paymentQrFileSize")) {
+                        if (patch.isNull("paymentQrFileSize")) null else patch.optLong("paymentQrFileSize", -1L).takeIf { it >= 0L }
+                    } else {
+                        l.paymentQrFileSize
+                    }
+                    qrSize?.let { put("paymentQrFileSize", it) }
+                    val qrSha = if (patch.has("paymentQrSha256")) patch.optNonBlank("paymentQrSha256") else l.paymentQrSha256
+                    qrSha?.let { put("paymentQrSha256", it) }
                     put("preferredLanguage", patch.optNonBlank("preferredLanguage") ?: l.preferredLanguage)
                     put("accountStatus", patch.optNonBlank("accountStatus") ?: l.accountStatus)
                 }
@@ -625,6 +648,7 @@ class FirestoreSyncService(
                     put("propertyType", p.propertyType)
                     put("totalUnits", p.totalUnits)
                     p.floorCount?.let { put("floorCount", it) }
+                    put("defaultElectricityRatePaise", p.defaultElectricityRatePaise)
                     p.photoPath?.let { put("photoPath", it) }
                     p.notes?.let { put("notes", it) }
                     put("active", p.isActive)
@@ -642,6 +666,7 @@ class FirestoreSyncService(
                     u.meterNumber?.let { put("meterNumber", it) }
                     put("occupancyStatus", patch.optNonBlank("occupancyStatus") ?: u.occupancyStatus)
                     u.notes?.let { put("notes", it) }
+                    put("active", if (patch.has("active")) patch.getBoolean("active") else u.isActive)
                 }
             }
             "TENANT" -> localDb.tenantTenancyDao().getTenant(landlordId, entityId)?.let { t ->
@@ -652,6 +677,7 @@ class FirestoreSyncService(
                     put("memberCount", t.memberCount)
                     t.profilePhotoPath?.let { put("profilePhotoPath", it) }
                     t.notes?.let { put("notes", it) }
+                    put("active", if (patch.has("active")) patch.getBoolean("active") else t.isActive)
                 }
             }
             "TENANCY" -> localDb.tenantTenancyDao().getTenancy(landlordId, entityId)?.let { tc ->
@@ -783,7 +809,19 @@ class FirestoreSyncService(
         val tenantDoc = gateway.getDoc(landlordId, "tenants", tenantId)
         val tenantBillDocs = gateway.queryWhereEqual(landlordId, "bills", "tenantId", tenantId)
         val tenantPaymentDocs = gateway.queryWhereEqual(landlordId, "payments", "tenantId", tenantId)
-        val candidateBillIds = (tenantBillDocs.map { it.id } + primaryBillId).distinct()
+        val paymentUnitId = json.optString("unitId", "")
+
+        // Strictly isolate multi-room tenants per tenancy/room so payments for Room 202 never mix with Room 204.
+        val prePrimaryBillDoc = tenantBillDocs.firstOrNull { it.id == primaryBillId }
+            ?: gateway.getDoc(landlordId, "bills", primaryBillId).takeIf { it.exists }
+        val targetTenancyId = prePrimaryBillDoc?.getString("tenancyId").orEmpty()
+        val scopedBillDocs = when {
+            targetTenancyId.isNotBlank() -> tenantBillDocs.filter { it.getString("tenancyId") == targetTenancyId }
+            paymentUnitId.isNotBlank() -> tenantBillDocs.filter { it.getString("unitId") == paymentUnitId }
+            else -> tenantBillDocs
+        }
+        val candidateBillIds = (scopedBillDocs.map { it.id } + primaryBillId).distinct()
+        val scopedBillIdSet = candidateBillIds.toSet()
         val serverAllocDocs = if (candidateBillIds.isNotEmpty()) {
             gateway.queryWhereIn(landlordId, "paymentAllocations", "originalBillId", candidateBillIds)
         } else {
@@ -795,8 +833,21 @@ class FirestoreSyncService(
             .filter { it.paymentId == paymentId }
 
         val allCandidateBillIds = (candidateBillIds + localAllocsForPayment.map { it.originalBillId }).distinct()
-        val preServerPayments = tenantPaymentDocs.map { it.toServerPaymentSnapshot() }
-        val preServerAllocs = serverAllocDocs.map { it.toServerAllocationSnapshot() }
+        val allScopedBillIdSet = allCandidateBillIds.toSet()
+        val scopedAllocPaymentIds = serverAllocDocs.mapTo(HashSet()) { it.getString("paymentId").orEmpty() }
+        val preServerPayments = tenantPaymentDocs
+            .filter { p ->
+                val pBillId = p.getString("billId").orEmpty()
+                val pUnitId = p.getString("unitId").orEmpty()
+                p.id == paymentId ||
+                    pBillId in allScopedBillIdSet ||
+                    p.id in scopedAllocPaymentIds ||
+                    (targetTenancyId.isBlank() && paymentUnitId.isNotBlank() && pUnitId == paymentUnitId)
+            }
+            .map { it.toServerPaymentSnapshot() }
+        val preServerAllocs = serverAllocDocs
+            .filter { (it.getString("originalBillId").orEmpty()) in allScopedBillIdSet }
+            .map { it.toServerAllocationSnapshot() }
 
         // Candidate allocation IDs we might write (read inside tx first to prevent duplicate writes)
         val candidateAllocIds = (
@@ -1047,30 +1098,42 @@ class FirestoreSyncService(
         val paymentDocs = gateway.queryWhereEqual(landlordId, "payments", "tenantId", tenantId)
         val billIds = billDocs.map { it.id }
         val allocDocs = gateway.queryWhereIn(landlordId, "paymentAllocations", "originalBillId", billIds)
+        val allPayments = paymentDocs.map { it.toServerPaymentSnapshot() }
+        val allAllocs = allocDocs.map { it.toServerAllocationSnapshot() }
 
-        val sortedBills = billDocs.map { it.toServerBillSnapshot() }.sortedWith(
-            compareBy<ServerBillSnapshot> { it.billDate }
-                .thenBy { it.billingPeriodStart }
-                .thenBy { it.createdAtMs }
-                .thenBy { it.billId }
-        )
-        val updates = SyncReconciliationEngine.recomputeBillUpdates(
-            sortedBills = sortedBills,
-            allServerPayments = paymentDocs.map { it.toServerPaymentSnapshot() },
-            allAllocations = allocDocs.map { it.toServerAllocationSnapshot() }
-        )
-        for (bu in updates) {
-            gateway.updateDoc(
-                landlordId,
-                "bills",
-                bu.billId,
-                mapOf(
-                    "totalPaidPaise" to bu.totalPaidPaise,
-                    "remainingAmountPaise" to bu.remainingAmountPaise,
-                    "status" to bu.status,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+        // Group bills by tenancyId (fallback unitId) so multi-room tenants never blend room balances.
+        val billsByScope = billDocs.groupBy { doc ->
+            doc.getString("tenancyId").orEmpty().ifBlank { doc.getString("unitId").orEmpty() }
+        }
+        for ((_, scopedDocs) in billsByScope) {
+            val scopedBillIds = scopedDocs.mapTo(HashSet()) { it.id }
+            val scopedAllocs = allAllocs.filter { it.originalBillId in scopedBillIds }
+            val scopedPaymentIds = scopedAllocs.mapTo(HashSet()) { it.paymentId }
+            val scopedPayments = allPayments.filter { it.billId in scopedBillIds || it.paymentId in scopedPaymentIds }
+            val sortedBills = scopedDocs.map { it.toServerBillSnapshot() }.sortedWith(
+                compareBy<ServerBillSnapshot> { it.billDate }
+                    .thenBy { it.billingPeriodStart }
+                    .thenBy { it.createdAtMs }
+                    .thenBy { it.billId }
             )
+            val updates = SyncReconciliationEngine.recomputeBillUpdates(
+                sortedBills = sortedBills,
+                allServerPayments = scopedPayments,
+                allAllocations = scopedAllocs
+            )
+            for (bu in updates) {
+                gateway.updateDoc(
+                    landlordId,
+                    "bills",
+                    bu.billId,
+                    mapOf(
+                        "totalPaidPaise" to bu.totalPaidPaise,
+                        "remainingAmountPaise" to bu.remainingAmountPaise,
+                        "status" to bu.status,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
         }
     }
 
@@ -1108,6 +1171,15 @@ class FirestoreSyncService(
                     ?: "landlord@rentbillbook.app"
                 raw["phone"] = j.optNonBlank("phone")?.take(30)
                 raw["profilePhotoPath"] = j.optNonBlank("profilePhotoPath")?.take(500)
+                raw["paymentOwnerName"] = j.optNonBlank("paymentOwnerName")?.take(120)
+                raw["paymentUpiId"] = j.optNonBlank("paymentUpiId")?.take(120)
+                raw["paymentInstructions"] = j.optNonBlank("paymentInstructions")?.take(300)
+                raw["paymentQrFileName"] = j.optNonBlank("paymentQrFileName")?.take(260)
+                raw["paymentQrMimeType"] = j.optNonBlank("paymentQrMimeType")?.take(60)
+                if (j.has("paymentQrFileSize") && !j.isNull("paymentQrFileSize")) {
+                    raw["paymentQrFileSize"] = j.optLong("paymentQrFileSize", 0L).coerceAtLeast(0L)
+                }
+                raw["paymentQrSha256"] = j.optNonBlank("paymentQrSha256")?.take(128)
                 val lang = j.optString("preferredLanguage", "en")
                 raw["preferredLanguage"] = if (lang in setOf("en", "hi", "mr")) lang else "en"
                 raw["accountStatus"] = j.optString("accountStatus", "ACTIVE")
@@ -1130,6 +1202,7 @@ class FirestoreSyncService(
                 raw["propertyType"] = j.getString("propertyType").trim().take(60)
                 raw["totalUnits"] = j.getInt("totalUnits").coerceIn(0, 10000)
                 if (j.has("floorCount") && !j.isNull("floorCount")) raw["floorCount"] = j.getInt("floorCount").coerceIn(0, 200)
+                raw["defaultElectricityRatePaise"] = j.optLong("defaultElectricityRatePaise", 0L).coerceAtLeast(0L)
                 raw["photoPath"] = j.optNonBlank("photoPath")?.take(500)
                 raw["notes"] = j.optNonBlank("notes")?.take(1000)
                 raw["active"] = j.optBoolean("active", true)
@@ -1147,6 +1220,7 @@ class FirestoreSyncService(
                 raw["meterNumber"] = j.optNonBlank("meterNumber")
                 raw["occupancyStatus"] = j.optString("occupancyStatus", "VACANT")
                 raw["notes"] = j.optNonBlank("notes")
+                raw["active"] = j.optBoolean("active", true)
                 raw["createdAt"] = FieldValue.serverTimestamp()
                 raw["updatedAt"] = FieldValue.serverTimestamp()
             }
@@ -1157,6 +1231,7 @@ class FirestoreSyncService(
                 raw["memberCount"] = j.optInt("memberCount", 1)
                 raw["profilePhotoPath"] = j.optNonBlank("profilePhotoPath")
                 raw["notes"] = j.optNonBlank("notes")
+                raw["active"] = j.optBoolean("active", true)
                 raw["createdAt"] = FieldValue.serverTimestamp()
                 raw["updatedAt"] = FieldValue.serverTimestamp()
             }
@@ -1367,6 +1442,31 @@ class FirestoreSyncService(
                 raw["fullName"] = j.optNonBlank("fullName")
                 raw["phone"] = j.optNonBlank("phone")
                 raw["profilePhotoPath"] = j.optNonBlank("profilePhotoPath")
+                if (j.has("paymentOwnerName")) {
+                    raw["paymentOwnerName"] = j.optNonBlank("paymentOwnerName")?.take(120) ?: FieldValue.delete()
+                }
+                if (j.has("paymentUpiId")) {
+                    raw["paymentUpiId"] = j.optNonBlank("paymentUpiId")?.take(120) ?: FieldValue.delete()
+                }
+                if (j.has("paymentInstructions")) {
+                    raw["paymentInstructions"] = j.optNonBlank("paymentInstructions")?.take(300) ?: FieldValue.delete()
+                }
+                if (j.has("paymentQrFileName")) {
+                    raw["paymentQrFileName"] = j.optNonBlank("paymentQrFileName")?.take(260) ?: FieldValue.delete()
+                }
+                if (j.has("paymentQrMimeType")) {
+                    raw["paymentQrMimeType"] = j.optNonBlank("paymentQrMimeType")?.take(60) ?: FieldValue.delete()
+                }
+                if (j.has("paymentQrFileSize")) {
+                    raw["paymentQrFileSize"] = if (j.isNull("paymentQrFileSize")) {
+                        FieldValue.delete()
+                    } else {
+                        j.optLong("paymentQrFileSize", 0L).coerceAtLeast(0L)
+                    }
+                }
+                if (j.has("paymentQrSha256")) {
+                    raw["paymentQrSha256"] = j.optNonBlank("paymentQrSha256")?.take(128) ?: FieldValue.delete()
+                }
                 raw["preferredLanguage"] = j.optNonBlank("preferredLanguage")
                 raw["accountStatus"] = j.optNonBlank("accountStatus")
                 raw["updatedAt"] = FieldValue.serverTimestamp()
@@ -1383,6 +1483,7 @@ class FirestoreSyncService(
                 raw["propertyType"] = j.optNonBlank("propertyType")
                 if (j.has("totalUnits")) raw["totalUnits"] = j.getInt("totalUnits")
                 if (j.has("floorCount") && !j.isNull("floorCount")) raw["floorCount"] = j.getInt("floorCount")
+                if (j.has("defaultElectricityRatePaise")) raw["defaultElectricityRatePaise"] = j.getLong("defaultElectricityRatePaise").coerceAtLeast(0L)
                 raw["photoPath"] = j.optNonBlank("photoPath")
                 raw["notes"] = j.optNonBlank("notes")
                 if (j.has("active")) raw["active"] = j.getBoolean("active")
@@ -1398,6 +1499,7 @@ class FirestoreSyncService(
                 raw["meterNumber"] = j.optNonBlank("meterNumber")
                 raw["occupancyStatus"] = j.optNonBlank("occupancyStatus")
                 raw["notes"] = j.optNonBlank("notes")
+                if (j.has("active")) raw["active"] = j.getBoolean("active")
                 raw["updatedAt"] = FieldValue.serverTimestamp()
             }
             "TENANT" -> {
@@ -1407,11 +1509,13 @@ class FirestoreSyncService(
                 if (j.has("memberCount")) raw["memberCount"] = j.getInt("memberCount")
                 raw["profilePhotoPath"] = j.optNonBlank("profilePhotoPath")
                 raw["notes"] = j.optNonBlank("notes")
+                if (j.has("active")) raw["active"] = j.getBoolean("active")
                 raw["updatedAt"] = FieldValue.serverTimestamp()
             }
             "TENANCY" -> {
                 raw["propertyId"] = j.optNonBlank("propertyId")
                 raw["unitId"] = j.optNonBlank("unitId")
+                raw["tenantId"] = j.optNonBlank("tenantId")
                 raw["moveInDate"] = j.optNonBlank("moveInDate")
                 raw["moveOutDate"] = j.optNonBlank("moveOutDate")
                 if (j.has("monthlyRentPaise")) raw["monthlyRentPaise"] = j.getLong("monthlyRentPaise")
@@ -1448,7 +1552,9 @@ class FirestoreSyncService(
                 }
             }
             "BILL" -> {
-                if (j.optBoolean("isCorrection", false)) {
+                if (j.optBoolean("isTenantReassignment", false)) {
+                    raw["tenantId"] = j.optNonBlank("tenantId")
+                } else if (j.optBoolean("isCorrection", false)) {
                     raw["rentAmountPaise"] = j.getLong("rentAmountPaise")
                     raw["electricityAmountPaise"] = j.getLong("electricityAmountPaise")
                     raw["previousOutstandingPaise"] = j.getLong("previousOutstandingPaise")
@@ -1465,6 +1571,9 @@ class FirestoreSyncService(
                 raw["updatedAt"] = FieldValue.serverTimestamp()
             }
             "PAYMENT" -> {
+                raw["tenantId"] = j.optNonBlank("tenantId")
+                raw["paymentMethod"] = j.optNonBlank("paymentMethod")
+                raw["paymentDate"] = j.optNonBlank("paymentDate")
                 raw["proofDocumentId"] = j.optNonBlank("proofDocumentId")
                 raw["receiptId"] = j.optNonBlank("receiptId")
                 raw["syncStatus"] = j.optNonBlank("syncStatus")
@@ -1473,6 +1582,7 @@ class FirestoreSyncService(
                 raw["updatedAt"] = FieldValue.serverTimestamp()
             }
             "DEPOSIT" -> {
+                raw["tenantId"] = j.optNonBlank("tenantId")
                 raw["unitId"] = j.optNonBlank("unitId")
                 if (j.has("depositAmountPaise")) raw["depositAmountPaise"] = j.getLong("depositAmountPaise")
                 raw["receivedDate"] = j.optNonBlank("receivedDate")
@@ -1482,10 +1592,12 @@ class FirestoreSyncService(
                 raw["updatedAt"] = FieldValue.serverTimestamp()
             }
             "DOCUMENT" -> {
+                raw["tenantId"] = j.optNonBlank("tenantId")?.take(128)
                 raw["uploadStatus"] = j.optNonBlank("uploadStatus")
                 raw["storagePath"] = j.optNonBlank("storagePath")?.take(500)
             }
             "RECEIPT" -> {
+                raw["tenantId"] = j.optNonBlank("tenantId")
                 raw["pdfStoragePath"] = j.optNonBlank("pdfStoragePath")?.take(500)
                 raw["status"] = j.optNonBlank("status")
                 raw["updatedAt"] = FieldValue.serverTimestamp()
@@ -1529,17 +1641,32 @@ class FirestoreSyncService(
         try {
             val lSnap = gateway.getDoc(landlordId, null, landlordId)
             if (lSnap.exists) {
+                val existingLocal = localDb.landlordDao().getLandlord(landlordId)
+                val remoteQrFileName = lSnap.getString("paymentQrFileName")
+                val preservedLocalQrPath = if (remoteQrFileName.isNullOrBlank()) {
+                    null
+                } else {
+                    existingLocal?.paymentQrImagePath
+                }
                 localDb.landlordDao().upsert(
                     LandlordEntity(
                         landlordId = landlordId,
                         fullName = lSnap.getString("fullName") ?: "Landlord",
                         email = lSnap.getString("email") ?: "",
                         phone = lSnap.getString("phone"),
-                        profilePhotoPath = lSnap.getString("profilePhotoPath"),
+                        profilePhotoPath = lSnap.getString("profilePhotoPath") ?: existingLocal?.profilePhotoPath,
                         preferredLanguage = lSnap.getString("preferredLanguage") ?: "en",
                         createdAt = lSnap.tsMillis("createdAt"),
                         updatedAt = lSnap.tsMillis("updatedAt"),
-                        accountStatus = lSnap.getString("accountStatus") ?: "ACTIVE"
+                        accountStatus = lSnap.getString("accountStatus") ?: "ACTIVE",
+                        paymentOwnerName = lSnap.getString("paymentOwnerName"),
+                        paymentUpiId = lSnap.getString("paymentUpiId"),
+                        paymentInstructions = lSnap.getString("paymentInstructions"),
+                        paymentQrImagePath = preservedLocalQrPath,
+                        paymentQrFileName = remoteQrFileName,
+                        paymentQrMimeType = lSnap.getString("paymentQrMimeType"),
+                        paymentQrFileSize = lSnap.getLong("paymentQrFileSize"),
+                        paymentQrSha256 = lSnap.getString("paymentQrSha256")
                     )
                 )
             }
@@ -1569,6 +1696,7 @@ class FirestoreSyncService(
                         propertyType = d.getString("propertyType") ?: "Residential Building",
                         totalUnits = (d.getLong("totalUnits") ?: 0L).toInt(),
                         floorCount = d.getLong("floorCount")?.toInt(),
+                        defaultElectricityRatePaise = d.getLong("defaultElectricityRatePaise") ?: 0L,
                         photoPath = d.getString("photoPath"),
                         notes = d.getString("notes"),
                         createdAt = d.tsMillis("createdAt"),
@@ -1594,7 +1722,8 @@ class FirestoreSyncService(
                         occupancyStatus = d.getString("occupancyStatus") ?: "VACANT",
                         notes = d.getString("notes"),
                         createdAt = d.tsMillis("createdAt"),
-                        updatedAt = d.tsMillis("updatedAt")
+                        updatedAt = d.tsMillis("updatedAt"),
+                        isActive = d.getBoolean("active") ?: true
                     )
                 )
             }
@@ -1611,7 +1740,8 @@ class FirestoreSyncService(
                         profilePhotoPath = d.getString("profilePhotoPath"),
                         notes = d.getString("notes"),
                         createdAt = d.tsMillis("createdAt"),
-                        updatedAt = d.tsMillis("updatedAt")
+                        updatedAt = d.tsMillis("updatedAt"),
+                        isActive = d.getBoolean("active") ?: true
                     )
                 )
             }

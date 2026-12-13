@@ -207,18 +207,18 @@ internal fun BillDetailsHeroHeader(
                         tint = NavyPrimary
                     )
                 }
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .testTag("delete_bill_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Delete,
-                        contentDescription = stringResource(R.string.action_delete_bill),
-                        tint = StatusRed
-                    )
-                }
+            }
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier
+                    .size(44.dp)
+                    .testTag("delete_bill_btn")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Delete,
+                    contentDescription = stringResource(R.string.action_delete_bill),
+                    tint = StatusRed
+                )
             }
             IconButton(
                 onClick = onShare,

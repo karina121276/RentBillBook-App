@@ -30,7 +30,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SyncQueueEntity::class,
         TenancyReminderEntity::class
     ],
-    version = 5,
+    version = 7,
     exportSchema = false
 )
 abstract class RentBillBookDatabase : RoomDatabase() {
@@ -118,6 +118,56 @@ abstract class RentBillBookDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE properties ADD COLUMN `defaultElectricityRatePaise` INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    """
+                    UPDATE properties
+                    SET `defaultElectricityRatePaise` = COALESCE(
+                        (
+                            SELECT rh.`amountPaise`
+                            FROM rate_history rh
+                            WHERE rh.`landlordId` = properties.`landlordId`
+                              AND rh.`propertyId` = properties.`propertyId`
+                              AND rh.`rateType` = 'PROPERTY_DEFAULT'
+                            ORDER BY rh.`effectiveFrom` DESC, rh.`createdAt` DESC
+                            LIMIT 1
+                        ),
+                        (
+                            SELECT CASE
+                                WHEN COUNT(DISTINCT u.`electricityRatePaise`) = 1 THEN MAX(u.`electricityRatePaise`)
+                                ELSE 0
+                            END
+                            FROM units u
+                            WHERE u.`landlordId` = properties.`landlordId`
+                              AND u.`propertyId` = properties.`propertyId`
+                              AND u.`electricityRatePaise` > 0
+                        ),
+                        0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("ALTER TABLE units ADD COLUMN `isActive` INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE tenants ADD COLUMN `isActive` INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
+        val MIGRATION_6_7: Migration = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE landlords ADD COLUMN `paymentOwnerName` TEXT")
+                db.execSQL("ALTER TABLE landlords ADD COLUMN `paymentUpiId` TEXT")
+                db.execSQL("ALTER TABLE landlords ADD COLUMN `paymentInstructions` TEXT")
+                db.execSQL("ALTER TABLE landlords ADD COLUMN `paymentQrImagePath` TEXT")
+                db.execSQL("ALTER TABLE landlords ADD COLUMN `paymentQrFileName` TEXT")
+                db.execSQL("ALTER TABLE landlords ADD COLUMN `paymentQrMimeType` TEXT")
+                db.execSQL("ALTER TABLE landlords ADD COLUMN `paymentQrFileSize` INTEGER")
+                db.execSQL("ALTER TABLE landlords ADD COLUMN `paymentQrSha256` TEXT")
+            }
+        }
+
         fun getInstance(context: Context): RentBillBookDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -125,7 +175,14 @@ abstract class RentBillBookDatabase : RoomDatabase() {
                     RentBillBookDatabase::class.java,
                     "rentbillbook.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                        MIGRATION_6_7
+                    )
                     .build()
                     .also { INSTANCE = it }
             }

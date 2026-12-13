@@ -15,11 +15,16 @@ import com.thecorporatedeveloper.rentbillbook.domain.model.BillingPeriod
 import com.thecorporatedeveloper.rentbillbook.domain.model.BulkBillPreview
 import com.thecorporatedeveloper.rentbillbook.domain.model.BulkEligibilityStatus
 import com.thecorporatedeveloper.rentbillbook.domain.model.BulkUnitPreview
+import com.thecorporatedeveloper.rentbillbook.domain.model.BulkUnitPreviewRow
+import com.thecorporatedeveloper.rentbillbook.domain.model.CustomPeriodRentBreakdown
 import com.thecorporatedeveloper.rentbillbook.domain.model.FinancialReportSummary
 import com.thecorporatedeveloper.rentbillbook.domain.model.FinancialReportTab
 import com.thecorporatedeveloper.rentbillbook.domain.model.MonthlyCollectionReport
 import com.thecorporatedeveloper.rentbillbook.domain.model.YearlyCollectionReport
 import com.thecorporatedeveloper.rentbillbook.domain.model.YearlyMonthBucket
+import java.util.Calendar
+import java.util.TimeZone
+import kotlin.math.roundToLong
 
 /**
  * Pure integer-paise financial engine implementing every mandatory RentBillBook accounting rule:
@@ -71,16 +76,46 @@ object BillingEngine {
     }
 
     /**
+     * Resolves the current applicable property-level electricity rate (paise per unit) as of [asOfDateIso].
+     * Respects effective-dated `PROPERTY_DEFAULT` entries in [rateHistory], falling back to
+     * [PropertyEntity.defaultElectricityRatePaise].
+     */
+    fun resolvePropertyCurrentRatePaise(
+        property: PropertyEntity?,
+        rateHistory: List<RateHistoryEntity>,
+        asOfDateIso: String = DateUtils.todayIso()
+    ): Long {
+        if (property == null) return 0L
+        val propertyRate = rateHistory
+            .filter {
+                it.rateType == "PROPERTY_DEFAULT" &&
+                    it.propertyId == property.propertyId &&
+                    it.unitId == null &&
+                    it.effectiveFrom <= asOfDateIso &&
+                    (it.effectiveTo == null || it.effectiveTo >= asOfDateIso)
+            }
+            .maxWithOrNull(compareBy<RateHistoryEntity> { it.effectiveFrom }.thenBy { it.createdAt })
+        return propertyRate?.amountPaise ?: property.defaultElectricityRatePaise
+    }
+
+    /**
      * Resolves the effective electricity rate (paise per unit) on [asOfDateIso] ("YYYY-MM-DD").
-     * Unit-specific rate takes precedence over property default rate.
-     * Only entries with effectiveFrom <= asOfDateIso (and effectiveTo == null or >= asOfDateIso) apply.
+     * Priority:
+     * 1. Most recent effective-dated rate as of [asOfDateIso] between `PROPERTY_DEFAULT` and
+     *    `UNIT_SPECIFIC` (if a newer `PROPERTY_DEFAULT` update was saved after an older unit snapshot,
+     *    the property rate wins as the single source of truth; an explicit newer `UNIT_SPECIFIC`
+     *    override still applies for that unit).
+     * 2. Explicit [propertyDefaultRatePaise] on PropertyEntity (> 0)
+     * 3. Legacy [unitFallbackRatePaise]
+     * Historical bills and readings always retain their own immutable rate snapshot.
      */
     fun resolveEffectiveRatePaise(
         propertyId: String,
         unitId: String,
         asOfDateIso: String,
         rateHistory: List<RateHistoryEntity>,
-        unitFallbackRatePaise: Long
+        unitFallbackRatePaise: Long,
+        propertyDefaultRatePaise: Long = 0L
     ): Long {
         val unitRate = rateHistory
             .filter {
@@ -91,7 +126,6 @@ object BillingEngine {
                     (it.effectiveTo == null || it.effectiveTo >= asOfDateIso)
             }
             .maxWithOrNull(compareBy<RateHistoryEntity> { it.effectiveFrom }.thenBy { it.createdAt })
-        if (unitRate != null) return unitRate.amountPaise
 
         val propertyRate = rateHistory
             .filter {
@@ -102,7 +136,190 @@ object BillingEngine {
                     (it.effectiveTo == null || it.effectiveTo >= asOfDateIso)
             }
             .maxWithOrNull(compareBy<RateHistoryEntity> { it.effectiveFrom }.thenBy { it.createdAt })
-        return propertyRate?.amountPaise ?: unitFallbackRatePaise
+
+        if (unitRate != null && propertyRate != null) {
+            val propertyIsNewer = propertyRate.effectiveFrom > unitRate.effectiveFrom ||
+                (propertyRate.effectiveFrom == unitRate.effectiveFrom && propertyRate.createdAt > unitRate.createdAt)
+            return if (propertyIsNewer) propertyRate.amountPaise else unitRate.amountPaise
+        }
+        if (propertyRate != null) return propertyRate.amountPaise
+        if (unitRate != null) {
+            if (unitRate.amountPaise == 0L && propertyDefaultRatePaise > 0L) return propertyDefaultRatePaise
+            return unitRate.amountPaise
+        }
+
+        if (propertyDefaultRatePaise > 0L) return propertyDefaultRatePaise
+
+        return unitFallbackRatePaise
+    }
+
+    /**
+     * Calculates consolidated rent in complete monthly billing cycles (no daily/pro-rata rent).
+     * Examples (for ₹4,000/month):
+     * - 16 Oct – 16 Nov -> 1 Billing Month = ₹4,000
+     * - 5 Sep – 5 Oct   -> 1 Billing Month = ₹4,000
+     * - 5 Sep – 5 Dec   -> 3 Billing Months = ₹12,000
+     * - 1 Sep – 1 Dec   -> 3 Billing Months = ₹12,000
+     * - 5 Sep – 4 Dec   -> 3 Billing Months = ₹12,000
+     */
+    fun calculateCustomPeriodRentPaise(
+        monthlyRentPaise: Long,
+        periodStart: String,
+        periodEnd: String
+    ): CustomPeriodRentBreakdown {
+        val startIso = periodStart.take(10)
+        val endIso = periodEnd.take(10)
+        if (monthlyRentPaise <= 0L || endIso < startIso) {
+            return CustomPeriodRentBreakdown(
+                fullMonths = 0,
+                extraDays = 0,
+                daysInPartialMonth = 0,
+                rentAmountPaise = 0L,
+                summaryLabel = "0 Billing Months"
+            )
+        }
+        val endExclusiveIso = DateUtils.addDays(endIso, 1)
+        var completedMonths = 0
+        while (completedMonths < 600) {
+            val nextAnniv = DateUtils.anniversaryDate(startIso, completedMonths + 1)
+            if (nextAnniv <= endExclusiveIso) {
+                completedMonths++
+            } else {
+                break
+            }
+        }
+        val billingMonths = maxOf(1, completedMonths)
+        val totalPaise = billingMonths.toLong() * monthlyRentPaise
+        val summary = if (billingMonths == 1) "1 Billing Month" else "$billingMonths Billing Months"
+
+        return CustomPeriodRentBreakdown(
+            fullMonths = billingMonths,
+            extraDays = 0,
+            daysInPartialMonth = 0,
+            rentAmountPaise = totalPaise,
+            summaryLabel = summary
+        )
+    }
+
+    /**
+     * Checks whether [periodStart]..[periodEnd] (inclusive) overlaps any existing bill for the same tenancy.
+     */
+    fun hasOverlappingBillPeriod(
+        existingTenancyBills: List<BillEntity>,
+        periodStart: String,
+        periodEnd: String,
+        excludeBillId: String? = null
+    ): Boolean {
+        val s = periodStart.take(10)
+        val e = periodEnd.take(10)
+        return existingTenancyBills.any { bill ->
+            if (excludeBillId != null && bill.billId == excludeBillId) return@any false
+            val bs = bill.billingPeriodStart.take(10)
+            val be = bill.billingPeriodEnd.take(10)
+            bs.isNotBlank() && be.isNotBlank() && s <= be && e >= bs
+        }
+    }
+
+    /**
+     * Generates a live preview for Bulk Unit Creation matching real landlord numbering conventions:
+     * - "Room 10", start 1, count 8 -> Room 101 .. Room 108
+     * - "Room 20", start 1, count 6 -> Room 201 .. Room 206
+     * - "Shop 10", start 1, count 5 -> Shop 101 .. Shop 105
+     * - "Flat", start 1, count 4 -> Flat 1 .. Flat 4
+     */
+    fun generateBulkUnitPreview(
+        unitType: String,
+        prefix: String,
+        startingNumber: Int,
+        count: Int,
+        defaultMonthlyRentPaise: Long,
+        propertyElectricityRatePaise: Long,
+        existingUnitNames: Set<String>
+    ): List<BulkUnitPreviewRow> {
+        val cleanPrefix = prefix.trim()
+        val safeCount = count.coerceIn(0, 200)
+        if (cleanPrefix.isEmpty() || safeCount == 0) return emptyList()
+        val normalizedExisting = existingUnitNames.map { it.trim().lowercase() }.toSet()
+        val endsWithDigit = cleanPrefix.last().isDigit()
+        val seenInBatch = HashSet<String>()
+
+        return (0 until safeCount).map { idx ->
+            val num = startingNumber + idx
+            val name = if (endsWithDigit) {
+                "$cleanPrefix$num"
+            } else {
+                "$cleanPrefix $num"
+            }
+            val key = name.trim().lowercase()
+            val isDup = key in normalizedExisting || !seenInBatch.add(key)
+            BulkUnitPreviewRow(
+                unitName = name,
+                unitType = unitType,
+                monthlyRentPaise = maxOf(0L, defaultMonthlyRentPaise),
+                electricityRatePaise = maxOf(0L, propertyElectricityRatePaise),
+                isDuplicate = isDup
+            )
+        }
+    }
+
+    /**
+     * Authoritative per-tenancy outstanding balance calculation ensuring multiple rooms occupied
+     * by the same tenant NEVER share or combine financial balances.
+     */
+    fun computeTenancyOutstandingPaise(
+        tenancyBills: List<BillEntity>,
+        allocations: List<PaymentAllocationEntity>,
+        activePaymentIds: Set<String>? = null
+    ): Long {
+        val validAllocs = if (activePaymentIds == null) {
+            allocations
+        } else {
+            allocations.filter { it.paymentId in activePaymentIds }
+        }
+        return tenancyBills.sumOf { bill -> computeBillOwnRemainingPaise(bill, validAllocs) }
+    }
+
+    /**
+     * Recalculates every bill's totalPaidPaise, remainingAmountPaise, and status within a single tenancy
+     * using authoritative remaining PaymentAllocations (e.g. after payment reversal or bill correction).
+     */
+    fun recalculateTenancyBills(
+        tenancyBills: List<BillEntity>,
+        allocations: List<PaymentAllocationEntity>,
+        nowMs: Long
+    ): List<BillEntity> {
+        val sortedBills = tenancyBills.sortedWith(compareBy<BillEntity> { it.billDate }.thenBy { it.createdAt })
+        val allocTotals = allocations
+            .groupBy { it.originalBillId }
+            .mapValues { (_, list) -> list.sumOf { it.allocatedAmountPaise } }
+        var runningPriorCharges = 0L
+        var runningPriorRemaining = 0L
+        return sortedBills.map { bill ->
+            val allocated = allocTotals[bill.billId] ?: 0L
+            val ownRemaining = maxOf(0L, bill.totalCurrentChargesPaise - allocated)
+            val effectivePrevOutstanding = minOf(bill.previousOutstandingPaise, runningPriorCharges)
+            val effectiveTotalPayable = bill.totalCurrentChargesPaise + effectivePrevOutstanding
+            val effectiveRemaining = minOf(
+                effectiveTotalPayable,
+                ownRemaining + minOf(effectivePrevOutstanding, runningPriorRemaining)
+            )
+            val effectivePaid = maxOf(0L, effectiveTotalPayable - effectiveRemaining)
+            val status = when {
+                effectiveRemaining == 0L -> "PAID"
+                effectivePaid > 0L -> "PARTIALLY_PAID"
+                else -> "NOT_PAID"
+            }
+            runningPriorCharges += bill.totalCurrentChargesPaise
+            runningPriorRemaining += ownRemaining
+            bill.copy(
+                previousOutstandingPaise = effectivePrevOutstanding,
+                totalPayablePaise = effectiveTotalPayable,
+                totalPaidPaise = effectivePaid,
+                remainingAmountPaise = effectiveRemaining,
+                status = status,
+                updatedAt = nowMs
+            )
+        }
     }
 
     /**
@@ -145,16 +362,19 @@ object BillingEngine {
         periodStart: String,
         periodEnd: String,
         electricityAmountPaise: Long,
-        existingTenantBills: List<BillEntity>,
-        allocations: List<PaymentAllocationEntity>
+        existingTenancyBills: List<BillEntity>,
+        allocations: List<PaymentAllocationEntity>,
+        rentAmountOverridePaise: Long? = null
     ): BillDraft {
-        val previousOutstanding = computeTenantOutstandingPaise(existingTenantBills, allocations)
-        val currentCharges = tenancy.monthlyRentPaise + electricityAmountPaise
+        val scopedBills = existingTenancyBills.filter { it.tenancyId == tenancy.tenancyId || it.tenancyId.isBlank() }
+        val previousOutstanding = computeTenantOutstandingPaise(scopedBills, allocations)
+        val rentPaise = rentAmountOverridePaise ?: tenancy.monthlyRentPaise
+        val currentCharges = rentPaise + electricityAmountPaise
         val totalPayable = currentCharges + previousOutstanding
         return BillDraft(
             billingPeriodStart = periodStart,
             billingPeriodEnd = periodEnd,
-            rentAmountPaise = tenancy.monthlyRentPaise,
+            rentAmountPaise = rentPaise,
             electricityAmountPaise = electricityAmountPaise,
             previousOutstandingPaise = previousOutstanding,
             totalCurrentChargesPaise = currentCharges,
@@ -175,7 +395,7 @@ object BillingEngine {
             periodStart = periodStart,
             periodEnd = periodEnd,
             electricityAmountPaise = electricityAmountPaise,
-            existingTenantBills = existingTenantBills,
+            existingTenancyBills = existingTenantBills,
             allocations = allocations
         )
     }
@@ -350,8 +570,8 @@ object BillingEngine {
                         )
                     } else {
                         val elecPaise = monthReading?.electricityAmountPaise ?: 0L
-                        val tenantBills = bills.filter { it.tenantId == tenant.tenantId }
-                        val draft = draftBill(tenancy, yearMonth, elecPaise, tenantBills, allocations)
+                        val tenancyBills = bills.filter { it.tenancyId == tenancy.tenancyId }
+                        val draft = draftBill(tenancy, yearMonth, elecPaise, tenancyBills, allocations)
                         BulkUnitPreview(
                             unit = unit,
                             tenant = tenant,
@@ -544,13 +764,13 @@ object BillingEngine {
                             )
                         } else {
                             val elecPaise = periodReading?.electricityAmountPaise ?: 0L
-                            val tenantBills = bills.filter { it.tenantId == tenant.tenantId }
+                            val tenancyBills = bills.filter { it.tenancyId == tenancy.tenancyId }
                             val draft = draftBillForPeriod(
                                 tenancy = tenancy,
                                 periodStart = nextUnbilled.startDate,
                                 periodEnd = nextUnbilled.billingPeriodEnd,
                                 electricityAmountPaise = elecPaise,
-                                existingTenantBills = tenantBills,
+                                existingTenancyBills = tenancyBills,
                                 allocations = allocations
                             )
                             BulkUnitPreview(
@@ -910,5 +1130,59 @@ object BillingEngine {
             scopedPayments = scopedPayments,
             allocations = allocations
         )
+    }
+
+    /**
+     * Authoritative rent synchronization policy between an active tenancy and its room/unit:
+     * - Only syncs when [updatedTenancy] is ACTIVE and has a positive monthly rent.
+     * - Only syncs when [updatedTenancy] belongs to [targetUnit] and is the authoritative active tenancy
+     *   for that room (never allows a moved-out or older inactive tenancy to overwrite room default rent).
+     * - Guards against stale/older tenancy updates overwriting a newer room configuration when another
+     *   active tenancy with a newer timestamp already owns the unit.
+     */
+    fun resolveSynchronizedUnitRentPaise(
+        targetUnit: UnitEntity,
+        updatedTenancy: TenancyEntity,
+        currentActiveTenancyForUnit: TenancyEntity?
+    ): Long? {
+        if (updatedTenancy.tenancyStatus != "ACTIVE") return null
+        if (updatedTenancy.unitId != targetUnit.unitId) return null
+        if (updatedTenancy.monthlyRentPaise <= 0L) return null
+        if (currentActiveTenancyForUnit != null && currentActiveTenancyForUnit.tenancyId != updatedTenancy.tenancyId) {
+            return null
+        }
+        return updatedTenancy.monthlyRentPaise
+    }
+
+    /**
+     * Resolves the next unbilled complete monthly anniversary period for [tenancy] as of [todayIso].
+     * Returns pair (periodStartIso, periodEndIso) inclusive, aligned with RentBillBook's monthly cycle.
+     */
+    fun suggestNextBillPeriod(
+        tenancy: TenancyEntity,
+        existingTenancyBills: List<BillEntity>,
+        todayIso: String = DateUtils.todayIso()
+    ): Pair<String, String> {
+        val eligible = eligiblePeriodsForTenancy(
+            tenancy = tenancy,
+            bills = existingTenancyBills,
+            readings = emptyList(),
+            cutoffDateIso = todayIso
+        )
+        val firstUnbilled = eligible.firstOrNull { it.existingBillId == null }
+        if (firstUnbilled != null) {
+            return firstUnbilled.startDate to firstUnbilled.billingPeriodEnd
+        }
+        val latestEnd = existingTenancyBills
+            .filter { it.tenancyId == tenancy.tenancyId && it.billingPeriodEnd.isNotBlank() }
+            .maxOfOrNull { it.billingPeriodEnd.take(10) }
+        val start = if (latestEnd != null) {
+            DateUtils.addDays(latestEnd, 1)
+        } else {
+            tenancy.moveInDate.take(10)
+        }
+        val nextAnniv = DateUtils.anniversaryDate(start, 1)
+        val end = DateUtils.addDays(nextAnniv, -1)
+        return start to end
     }
 }

@@ -33,18 +33,23 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apartment
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MeetingRoom
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -61,19 +66,21 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.thecorporatedeveloper.rentbillbook.R
 import com.thecorporatedeveloper.rentbillbook.core.common.AttachmentStorageManager
+import com.thecorporatedeveloper.rentbillbook.core.common.DateUtils
 import com.thecorporatedeveloper.rentbillbook.core.common.MediaHelper
+import com.thecorporatedeveloper.rentbillbook.core.common.MoneyFormatter
 import com.thecorporatedeveloper.rentbillbook.core.common.rememberCameraCaptureController
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.EntityDeleteArchiveDialog
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbAmountField
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbBrandedTopBar
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbCard
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbDatePickerField
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbEmptyState
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbFilterChipsRow
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbGradientPillButton
@@ -82,6 +89,7 @@ import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbPrimaryButton
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbSearchBar
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbTopBar
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.StatusPill
+import com.thecorporatedeveloper.rentbillbook.domain.model.EntityDeleteImpact
 import com.thecorporatedeveloper.rentbillbook.feature.main.RentBillBookUiState
 import com.thecorporatedeveloper.rentbillbook.feature.main.RentBillBookViewModel
 import com.thecorporatedeveloper.rentbillbook.ui.theme.LightBlueCard
@@ -325,7 +333,8 @@ fun PropertyDetailsScreen(
     onAddUnit: () -> Unit,
     onOpenTenantDetails: (String) -> Unit,
     onAddTenant: () -> Unit,
-    onAssignTenant: () -> Unit
+    onAssignTenant: () -> Unit,
+    onBulkCreateUnits: () -> Unit = {}
 ) {
     val prop = remember(state.properties, propertyId) {
         state.properties.firstOrNull { it.propertyId == propertyId }
@@ -536,6 +545,7 @@ fun PropertyDetailsScreen(
         PropertyDetailsBottomBar(
             selectedTab = selectedTab,
             onAddUnit = onAddUnit,
+            onBulkCreateUnits = onBulkCreateUnits,
             onAssignTenant = onAssignTenant,
             onAddTenant = onAddTenant
         )
@@ -554,7 +564,8 @@ fun AddEditPropertyScreen(
     state: RentBillBookUiState,
     viewModel: RentBillBookViewModel,
     onBack: () -> Unit,
-    onSaved: (String) -> Unit
+    onSaved: (String) -> Unit,
+    onDeleted: () -> Unit = onBack
 ) {
     val context = LocalContext.current
     val existing = remember(state.properties, propertyId) {
@@ -571,27 +582,37 @@ fun AddEditPropertyScreen(
     val displayedTotalForEdit = existingUnitSummary.totalUnits
     val displayedVacantForEdit = existingUnitSummary.vacantUnits
 
-    val defaultTypes = listOf("Residential Building", "Commercial Complex", "Mixed Use")
-    val initialType = remember(existing) {
-        val raw = existing?.propertyType?.trim().orEmpty()
-        when {
-            raw.isEmpty() -> "Residential Building"
-            raw.equals("Mixed Building", ignoreCase = true) -> "Mixed Use"
-            else -> raw
-        }
-    }
-    val propertyTypes = remember(initialType) {
-        if (defaultTypes.contains(initialType)) defaultTypes else defaultTypes + initialType
+    val preservedType = remember(existing) {
+        existing?.propertyType?.trim()?.takeIf { it.isNotEmpty() } ?: "Residential Building"
     }
 
     var name by remember(existing?.propertyId) { mutableStateOf(existing?.propertyName ?: "") }
     var address by remember(existing?.propertyId) { mutableStateOf(existing?.address ?: "") }
-    var propertyType by remember(existing?.propertyId) { mutableStateOf(initialType) }
+    var electricityRateText by remember(existing?.propertyId) {
+        mutableStateOf(
+            existing?.takeIf { it.defaultElectricityRatePaise > 0L }
+                ?.let { MoneyFormatter.paiseToInputString(it.defaultElectricityRatePaise) }
+                ?: ""
+        )
+    }
+    var rateEffectiveDate by remember(existing?.propertyId) { mutableStateOf(DateUtils.todayIso()) }
     var notes by remember(existing?.propertyId) { mutableStateOf(existing?.notes ?: "") }
     var photoPath by remember(existing?.propertyId) { mutableStateOf(existing?.photoPath) }
     var errorText by remember { mutableStateOf<String?>(null) }
     var isSaving by remember { mutableStateOf(false) }
     var showPhotoSourceDialog by remember { mutableStateOf(false) }
+    var showDeleteDialog by remember { mutableStateOf(false) }
+    var deleteImpact by remember { mutableStateOf<EntityDeleteImpact?>(null) }
+    var isDeleting by remember { mutableStateOf(false) }
+
+    val parsedRatePaise = MoneyFormatter.parseRupeesToPaise(electricityRateText.ifBlank { "0" }) ?: 0L
+    val isRateChangedOnEdit = existing != null && parsedRatePaise != existing.defaultElectricityRatePaise
+
+    LaunchedEffect(showDeleteDialog, existing?.propertyId) {
+        if (showDeleteDialog && existing != null) {
+            viewModel.getPropertyDeleteImpact(existing.propertyId) { deleteImpact = it }
+        }
+    }
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
@@ -623,7 +644,6 @@ fun AddEditPropertyScreen(
             .background(backdropBrush)
             .testTag("screen_add_edit_property")
     ) {
-        // Single vertical scroll for all form content
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -661,7 +681,7 @@ fun AddEditPropertyScreen(
                 }
 
                 PropertyRoundedInputField(
-                    label = "Property Name",
+                    label = stringResource(R.string.label_property_name),
                     value = name,
                     onValueChange = { name = it; errorText = null },
                     placeholder = "e.g. Shree Apartment",
@@ -671,7 +691,7 @@ fun AddEditPropertyScreen(
                 )
 
                 PropertyRoundedInputField(
-                    label = "Location / Address",
+                    label = stringResource(R.string.label_location_address),
                     value = address,
                     onValueChange = { address = it; errorText = null },
                     placeholder = "e.g. Nagpur, Maharashtra",
@@ -680,28 +700,44 @@ fun AddEditPropertyScreen(
                     testTag = "input_property_address"
                 )
 
-                Column {
+                // V2 Property-Level Default Electricity Rate
+                RbbCard {
+                    RbbAmountField(
+                        label = stringResource(R.string.label_property_default_electricity_rate),
+                        value = electricityRateText,
+                        onValueChange = { electricityRateText = it; errorText = null },
+                        placeholder = "e.g. 12",
+                        required = false,
+                        leadingIcon = Icons.Filled.Bolt,
+                        prefixText = "₹ ",
+                        testTag = "input_property_electricity_rate"
+                    )
+                    Spacer(Modifier.height(6.dp))
                     Text(
-                        text = buildAnnotatedString {
-                            withStyle(SpanStyle(color = NavyPrimary, fontWeight = FontWeight.Bold)) {
-                                append("Property Type")
-                            }
-                            withStyle(SpanStyle(color = StatusRed, fontWeight = FontWeight.Bold)) {
-                                append(" *")
-                            }
-                        },
-                        style = MaterialTheme.typography.labelLarge
+                        text = stringResource(R.string.hint_property_electricity_rate_inherited),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
                     )
-                    Spacer(Modifier.height(8.dp))
-                    PropertyTypeChipsRow(
-                        options = propertyTypes,
-                        selectedType = propertyType,
-                        onSelect = { propertyType = it; errorText = null }
-                    )
+                    if (isRateChangedOnEdit) {
+                        Spacer(Modifier.height(12.dp))
+                        RbbDatePickerField(
+                            label = stringResource(R.string.label_rate_effective_from_date),
+                            isoDate = rateEffectiveDate,
+                            onDateSelected = { rateEffectiveDate = it },
+                            required = true,
+                            testTag = "input_property_rate_effective_date"
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.hint_rate_future_only),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
                 }
 
                 PropertyRoundedInputField(
-                    label = "Notes (Optional)",
+                    label = stringResource(R.string.label_notes_optional),
                     value = notes,
                     onValueChange = { notes = it },
                     placeholder = "e.g. Near market, main road, etc.",
@@ -710,6 +746,32 @@ fun AddEditPropertyScreen(
                     singleLine = false,
                     testTag = "input_property_notes"
                 )
+
+                if (existing != null) {
+                    OutlinedButton(
+                        onClick = { showDeleteDialog = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("delete_property_btn"),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.2.dp, StatusRed.copy(alpha = 0.65f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = SurfaceWhite,
+                            contentColor = StatusRed
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Delete,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.action_delete_archive_property),
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
 
                 if (!errorText.isNullOrBlank()) {
                     Surface(
@@ -734,7 +796,7 @@ fun AddEditPropertyScreen(
             }
         }
 
-        // Pinned keyboard-aware Save Property bottom bar (never obscured by keyboard or nav bar)
+        // Pinned keyboard-aware Save Property bottom bar
         Surface(
             color = SurfaceWhite,
             shadowElevation = 6.dp
@@ -747,7 +809,7 @@ fun AddEditPropertyScreen(
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 RbbGradientPillButton(
-                    text = if (isSaving) "Saving…" else stringResource(R.string.action_save_property),
+                    text = if (isSaving) stringResource(R.string.action_saving) else stringResource(R.string.action_save_property),
                     icon = Icons.Filled.Check,
                     loading = isSaving,
                     enabled = !isSaving,
@@ -756,6 +818,11 @@ fun AddEditPropertyScreen(
                         if (isSaving) return@RbbGradientPillButton
                         val trimmedName = name.trim()
                         val trimmedAddress = address.trim()
+                        val ratePaise = if (electricityRateText.isBlank()) {
+                            0L
+                        } else {
+                            MoneyFormatter.parseRupeesToPaise(electricityRateText)
+                        }
 
                         when {
                             trimmedName.isBlank() -> {
@@ -766,6 +833,10 @@ fun AddEditPropertyScreen(
                                 errorText = "Location / address is required."
                                 return@RbbGradientPillButton
                             }
+                            ratePaise == null || ratePaise < 0L -> {
+                                errorText = "Please enter a valid non-negative electricity rate."
+                                return@RbbGradientPillButton
+                            }
                         }
 
                         errorText = null
@@ -774,11 +845,13 @@ fun AddEditPropertyScreen(
                             propertyId = propertyId,
                             name = trimmedName,
                             address = trimmedAddress,
-                            type = propertyType,
+                            type = preservedType,
                             totalUnits = existingUnitCount,
                             floors = existing?.floorCount,
                             photoPath = photoPath,
-                            notes = notes
+                            notes = notes,
+                            defaultElectricityRatePaise = ratePaise,
+                            rateEffectiveFrom = rateEffectiveDate
                         ) { res ->
                             isSaving = false
                             res.onSuccess { saved ->
@@ -804,6 +877,30 @@ fun AddEditPropertyScreen(
             onChooseGallery = {
                 showPhotoSourceDialog = false
                 photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            }
+        )
+    }
+
+    if (showDeleteDialog && existing != null && deleteImpact != null) {
+        EntityDeleteArchiveDialog(
+            entityLabel = existing.propertyName,
+            impact = deleteImpact!!,
+            isProcessing = isDeleting,
+            onDismiss = { if (!isDeleting) showDeleteDialog = false },
+            onConfirm = {
+                if (isDeleting) return@EntityDeleteArchiveDialog
+                isDeleting = true
+                viewModel.deleteOrArchiveProperty(existing.propertyId) { res ->
+                    isDeleting = false
+                    res.onSuccess { msg ->
+                        showDeleteDialog = false
+                        viewModel.showMessage(msg)
+                        onDeleted()
+                    }.onFailure { err ->
+                        showDeleteDialog = false
+                        errorText = err.message ?: "Could not delete or archive property."
+                    }
+                }
             }
         )
     }

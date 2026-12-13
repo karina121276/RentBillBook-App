@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -114,6 +115,7 @@ fun SettingsScreen(
     viewModel: RentBillBookViewModel,
     onBack: () -> Unit,
     onOpenProfile: () -> Unit,
+    onOpenPaymentQr: () -> Unit = {},
     onOpenSecurity: () -> Unit,
     onOpenDevices: () -> Unit,
     onOpenLanguage: () -> Unit,
@@ -126,7 +128,6 @@ fun SettingsScreen(
 ) {
     var showLogoutDialog by remember { mutableStateOf(false) }
     var showTurnOffAutoSyncDialog by remember { mutableStateOf(false) }
-    var showReenableAutoSyncDialog by remember { mutableStateOf(false) }
     var showClearWarningDialog by remember { mutableStateOf(false) }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
     var deleteConfirmPhrase by remember { mutableStateOf("") }
@@ -135,10 +136,8 @@ fun SettingsScreen(
     var isClearingData by remember { mutableStateOf(false) }
 
     val autoSyncEnabled = state.securityPrefs.autoSyncEnabled
-    val pendingSyncCount = state.syncSummary.pendingCount
     val autoSyncEnabledFeedbackMsg = stringResource(R.string.auto_sync_enabled_feedback)
     val autoSyncDisabledFeedbackMsg = stringResource(R.string.auto_sync_disabled_feedback)
-    val autoSyncReenabledPendingMsg = stringResource(R.string.auto_sync_reenabled_pending_msg)
 
     val activeDeviceCount = state.devices.count { it.status == "ACTIVE" }.coerceAtLeast(
         if (state.devices.isEmpty()) 1 else 0
@@ -264,6 +263,39 @@ fun SettingsScreen(
                         ?: stringResource(R.string.profile_not_added),
                     testTag = "settings_landlord_profile",
                     onClick = onOpenProfile
+                )
+            }
+
+            // 1b. Payment QR & UPI Settings
+            item {
+                val paymentQrSubtitle = remember(
+                    state.landlord?.paymentQrFileName,
+                    state.landlord?.paymentQrImagePath,
+                    state.landlord?.paymentUpiId
+                ) {
+                    val hasQr = !state.landlord?.paymentQrImagePath.isNullOrBlank() ||
+                        !state.landlord?.paymentQrFileName.isNullOrBlank()
+                    val upi = state.landlord?.paymentUpiId?.trim().orEmpty()
+                    Triple(hasQr, upi.isNotEmpty(), upi)
+                }
+                val paymentQrSubtitleText = when {
+                    paymentQrSubtitle.first && paymentQrSubtitle.second ->
+                        stringResource(R.string.payment_qr_status_both)
+                    paymentQrSubtitle.first ->
+                        stringResource(R.string.payment_qr_status_uploaded)
+                    paymentQrSubtitle.second ->
+                        stringResource(R.string.payment_qr_status_upi_only, paymentQrSubtitle.third)
+                    else ->
+                        stringResource(R.string.payment_qr_settings_subtitle)
+                }
+                SettingsNavCard(
+                    icon = Icons.Filled.QrCode2,
+                    iconTint = StatusGreen,
+                    iconBg = SoftGreenSurface,
+                    title = stringResource(R.string.payment_qr_settings_title),
+                    subtitle = paymentQrSubtitleText,
+                    testTag = "settings_payment_qr",
+                    onClick = onOpenPaymentQr
                 )
             }
 
@@ -415,8 +447,6 @@ fun SettingsScreen(
                                 onCheckedChange = { wantEnabled ->
                                     if (!wantEnabled) {
                                         showTurnOffAutoSyncDialog = true
-                                    } else if (pendingSyncCount > 0) {
-                                        showReenableAutoSyncDialog = true
                                     } else {
                                         viewModel.setAutoSyncEnabled(true) {
                                             viewModel.showMessage(autoSyncEnabledFeedbackMsg)
@@ -433,7 +463,7 @@ fun SettingsScreen(
                         Spacer(Modifier.height(10.dp))
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = if (autoSyncEnabled) SoftGreenSurface else SoftOrangeSurface,
+                            color = if (autoSyncEnabled) SoftGreenSurface else IceBlueSurface,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("settings_auto_sync_status_banner")
@@ -449,17 +479,9 @@ fun SettingsScreen(
                                         stringResource(R.string.auto_sync_disabled_feedback)
                                     },
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = if (autoSyncEnabled) StatusGreen else StatusOrange,
+                                    color = if (autoSyncEnabled) StatusGreen else NavyPrimary,
                                     fontWeight = FontWeight.SemiBold
                                 )
-                                if (!autoSyncEnabled && pendingSyncCount > 0) {
-                                    Text(
-                                        text = "${stringResource(R.string.auto_sync_changes_waiting, pendingSyncCount)} ${stringResource(R.string.auto_sync_pending_while_off_hint)}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = TextPrimary,
-                                        modifier = Modifier.testTag("settings_auto_sync_pending_hint")
-                                    )
-                                }
                             }
                         }
                     }
@@ -805,58 +827,6 @@ fun SettingsScreen(
                 TextButton(
                     onClick = { showTurnOffAutoSyncDialog = false },
                     modifier = Modifier.testTag("cancel_turn_off_auto_sync_btn")
-                ) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
-        )
-    }
-
-    // Re-enable Auto Sync Confirmation Dialog (shown when pending local records exist)
-    if (showReenableAutoSyncDialog) {
-        AlertDialog(
-            onDismissRequest = { showReenableAutoSyncDialog = false },
-            modifier = Modifier.testTag("reenable_auto_sync_dialog"),
-            title = {
-                Text(
-                    text = stringResource(R.string.auto_sync_title),
-                    fontWeight = FontWeight.Bold,
-                    color = NavyPrimary
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = stringResource(R.string.auto_sync_reenabled_pending_msg),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextPrimary
-                    )
-                    Text(
-                        text = stringResource(R.string.auto_sync_changes_waiting, pendingSyncCount),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = BrandBlue,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showReenableAutoSyncDialog = false
-                        viewModel.setAutoSyncEnabled(true) {
-                            viewModel.showMessage(autoSyncReenabledPendingMsg)
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
-                    modifier = Modifier.testTag("confirm_reenable_auto_sync_btn")
-                ) {
-                    Text(stringResource(R.string.auto_sync_status_enabled))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showReenableAutoSyncDialog = false },
-                    modifier = Modifier.testTag("cancel_reenable_auto_sync_btn")
                 ) {
                     Text(stringResource(R.string.action_cancel))
                 }

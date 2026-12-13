@@ -22,25 +22,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apartment
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Business
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MeetingRoom
 import androidx.compose.material.icons.filled.PersonAdd
-import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,10 +53,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.thecorporatedeveloper.rentbillbook.R
 import com.thecorporatedeveloper.rentbillbook.core.common.MoneyFormatter
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.EntityDeleteArchiveDialog
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.OccupancyPill
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbAmountField
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbCard
@@ -65,10 +67,12 @@ import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbMenuRow
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbPrimaryButton
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbSearchBar
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbTopBar
+import com.thecorporatedeveloper.rentbillbook.domain.model.EntityDeleteImpact
 import com.thecorporatedeveloper.rentbillbook.domain.model.UnitType
 import com.thecorporatedeveloper.rentbillbook.feature.main.RentBillBookUiState
 import com.thecorporatedeveloper.rentbillbook.feature.navigation.Routes
 import com.thecorporatedeveloper.rentbillbook.feature.main.RentBillBookViewModel
+import com.thecorporatedeveloper.rentbillbook.ui.theme.SurfaceWhite
 import com.thecorporatedeveloper.rentbillbook.ui.theme.BrandBlue
 import com.thecorporatedeveloper.rentbillbook.ui.theme.IceBlueSurface
 import com.thecorporatedeveloper.rentbillbook.ui.theme.NavyPrimary
@@ -202,7 +206,7 @@ fun UnitListScreen(
                                     buildString {
                                         append(UnitType.fromString(unit.unitType).label)
                                         if (!unit.floor.isNullOrBlank()) append(" • ${unit.floor}")
-                                        append(" • ${MoneyFormatter.formatRupees(unit.monthlyRentPaise)}/mo")
+                                        append(" • ${MoneyFormatter.formatRupees(tenancy?.monthlyRentPaise ?: unit.monthlyRentPaise)}/mo")
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary
@@ -272,7 +276,8 @@ fun AddEditUnitScreen(
     viewModel: RentBillBookViewModel,
     onBack: () -> Unit,
     onSaved: () -> Unit,
-    onAddProperty: () -> Unit = {}
+    onAddProperty: () -> Unit = {},
+    onDeleted: () -> Unit = onBack
 ) {
     val existing = unitId?.let { id -> state.units.firstOrNull { it.unitId == id } }
     val requiresPropertySelection = propertyId == Routes.WIDGET_SELECT_PROPERTY || propertyId.isBlank()
@@ -284,19 +289,26 @@ fun AddEditUnitScreen(
     }
     var propertyDropdownExpanded by remember { mutableStateOf(false) }
 
+    val selectedProperty = remember(state.properties, chosenPropertyId) {
+        state.properties.firstOrNull { it.propertyId == chosenPropertyId }
+    }
+
     var unitType by remember(existing) { mutableStateOf(existing?.unitType ?: "ROOM") }
     var unitName by remember(existing) { mutableStateOf(existing?.unitName ?: "") }
-    var floor by remember(existing) { mutableStateOf(existing?.floor ?: "") }
     var rentText by remember(existing) {
         mutableStateOf(existing?.let { MoneyFormatter.paiseToInputString(it.monthlyRentPaise) } ?: "")
     }
-    var elecRateText by remember(existing) {
-        mutableStateOf(existing?.let { MoneyFormatter.paiseToInputString(it.electricityRatePaise) } ?: "12")
-    }
-    var meterApplicable by remember(existing) { mutableStateOf(existing?.meterApplicable ?: true) }
-    var meterNumber by remember(existing) { mutableStateOf(existing?.meterNumber ?: "") }
     var notes by remember(existing) { mutableStateOf(existing?.notes ?: "") }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var showDeleteDialog by remember { mutableStateOf(false) }
+    var deleteImpact by remember { mutableStateOf<EntityDeleteImpact?>(null) }
+    var isDeleting by remember { mutableStateOf(false) }
+
+    LaunchedEffect(showDeleteDialog, existing?.unitId) {
+        if (showDeleteDialog && existing != null) {
+            viewModel.getUnitDeleteImpact(existing.unitId) { deleteImpact = it }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -337,14 +349,13 @@ fun AddEditUnitScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             if (requiresPropertySelection && existing == null && state.properties.isNotEmpty()) {
-                val activeProp = state.properties.firstOrNull { it.propertyId == chosenPropertyId }
                 Box {
                     RbbMenuRow(
                         icon = Icons.Filled.Apartment,
                         iconTint = BrandBlue,
                         iconBg = IceBlueSurface,
-                        title = activeProp?.propertyName ?: "Select Property",
-                        subtitle = activeProp?.address?.takeIf { it.isNotBlank() } ?: "Choose property for this unit",
+                        title = selectedProperty?.propertyName ?: "Select Property",
+                        subtitle = selectedProperty?.address?.takeIf { it.isNotBlank() } ?: "Choose property for this unit",
                         onClick = { propertyDropdownExpanded = true },
                         testTag = "unit_property_selector"
                     )
@@ -373,7 +384,7 @@ fun AddEditUnitScreen(
             )
 
             RbbFormField(
-                label = "Unit Name / Number",
+                label = stringResource(R.string.label_unit_name_number),
                 value = unitName,
                 onValueChange = { unitName = it; errorText = null },
                 placeholder = "e.g. Room 101 or Shop 01",
@@ -381,14 +392,9 @@ fun AddEditUnitScreen(
                 leadingIcon = if (unitType == "SHOP" || unitType == "OFFICE") Icons.Filled.Business else Icons.Filled.MeetingRoom,
                 testTag = "input_unit_name"
             )
-            RbbFormField(
-                label = "Floor (Optional)",
-                value = floor,
-                onValueChange = { floor = it },
-                placeholder = "e.g. Ground Floor, 1st Floor"
-            )
+
             RbbAmountField(
-                label = "Monthly Rent (₹)",
+                label = stringResource(R.string.label_monthly_rent_rupees),
                 value = rentText,
                 onValueChange = { rentText = it; errorText = null },
                 placeholder = "e.g. 4500",
@@ -396,47 +402,45 @@ fun AddEditUnitScreen(
                 prefixText = "₹ ",
                 testTag = "input_unit_rent"
             )
-            RbbAmountField(
-                label = "Electricity Rate (₹ per Unit)",
-                value = elecRateText,
-                onValueChange = { elecRateText = it; errorText = null },
-                placeholder = "e.g. 12",
-                required = true,
-                leadingIcon = Icons.Filled.Bolt,
-                prefixText = "₹ ",
-                testTag = "input_unit_rate"
-            )
 
-            RbbCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Meter Applicable", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                        Text("Enable separate electricity meter tracking for this unit", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            // Inherited Property-Level Electricity Rate (read-only banner)
+            if (selectedProperty != null) {
+                RbbCard(containerColor = IceBlueSurface) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Filled.Bolt,
+                            contentDescription = null,
+                            tint = BrandBlue,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.label_inherited_electricity_rate),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = NavyPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (selectedProperty.defaultElectricityRatePaise > 0L) {
+                                    stringResource(
+                                        R.string.inherited_rate_from_property,
+                                        MoneyFormatter.formatRupees(selectedProperty.defaultElectricityRatePaise),
+                                        selectedProperty.propertyName
+                                    )
+                                } else {
+                                    stringResource(R.string.inherited_rate_not_set_hint, selectedProperty.propertyName)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                        }
                     }
-                    Switch(
-                        checked = meterApplicable,
-                        onCheckedChange = { meterApplicable = it },
-                        colors = SwitchDefaults.colors(checkedThumbColor = NavyPrimary, checkedTrackColor = IceBlueSurface)
-                    )
                 }
             }
 
-            if (meterApplicable) {
-                RbbFormField(
-                    label = "Meter Number (Optional)",
-                    value = meterNumber,
-                    onValueChange = { meterNumber = it },
-                    placeholder = "e.g. MB123456",
-                    leadingIcon = Icons.Filled.Speed
-                )
-            }
-
             RbbFormField(
-                label = "Notes (Optional)",
+                label = stringResource(R.string.label_notes_optional),
                 value = notes,
                 onValueChange = { notes = it },
                 placeholder = "Any unit details...",
@@ -453,29 +457,28 @@ fun AddEditUnitScreen(
                 testTag = "save_unit_button",
                 onClick = {
                     val rentPaise = MoneyFormatter.parseRupeesToPaise(rentText)
-                    val ratePaise = MoneyFormatter.parseRupeesToPaise(elecRateText)
                     if (rentPaise == null || rentPaise < 0L) {
                         errorText = "Please enter a valid non-negative monthly rent."
-                        return@RbbPrimaryButton
-                    }
-                    if (ratePaise == null || ratePaise < 0L) {
-                        errorText = "Please enter a valid non-negative electricity rate."
                         return@RbbPrimaryButton
                     }
                     if (chosenPropertyId.isBlank()) {
                         errorText = "Please select a property first."
                         return@RbbPrimaryButton
                     }
+                    val inheritedRatePaise = selectedProperty?.defaultElectricityRatePaise
+                        ?.takeIf { it > 0L }
+                        ?: existing?.electricityRatePaise
+                        ?: 0L
                     viewModel.saveUnit(
                         unitId = unitId,
                         propertyId = chosenPropertyId,
                         unitName = unitName,
                         unitType = unitType,
-                        floor = floor,
+                        floor = existing?.floor,
                         monthlyRentPaise = rentPaise,
-                        electricityRatePaise = ratePaise,
-                        meterApplicable = meterApplicable,
-                        meterNumber = meterNumber,
+                        electricityRatePaise = inheritedRatePaise,
+                        meterApplicable = existing?.meterApplicable ?: true,
+                        meterNumber = existing?.meterNumber,
                         notes = notes
                     ) { res ->
                         res.onSuccess {
@@ -487,7 +490,58 @@ fun AddEditUnitScreen(
                     }
                 }
             )
+
+            if (existing != null) {
+                OutlinedButton(
+                    onClick = { showDeleteDialog = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("delete_unit_btn"),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.2.dp, StatusRed.copy(alpha = 0.65f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = SurfaceWhite,
+                        contentColor = StatusRed
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Delete,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.action_delete_archive_room),
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (showDeleteDialog && existing != null && deleteImpact != null) {
+        EntityDeleteArchiveDialog(
+            entityLabel = existing.unitName,
+            impact = deleteImpact!!,
+            isProcessing = isDeleting,
+            onDismiss = { if (!isDeleting) showDeleteDialog = false },
+            onConfirm = {
+                if (isDeleting) return@EntityDeleteArchiveDialog
+                isDeleting = true
+                viewModel.deleteOrArchiveUnit(existing.unitId) { res ->
+                    isDeleting = false
+                    res.onSuccess { msg ->
+                        showDeleteDialog = false
+                        viewModel.showMessage(msg)
+                        onDeleted()
+                    }.onFailure { err ->
+                        showDeleteDialog = false
+                        errorText = err.message ?: "Could not delete or archive room."
+                    }
+                }
+            }
+        )
     }
 }

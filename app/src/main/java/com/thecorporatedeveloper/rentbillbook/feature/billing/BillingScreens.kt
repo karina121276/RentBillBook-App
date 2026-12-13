@@ -65,18 +65,26 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import com.thecorporatedeveloper.rentbillbook.core.paymentqr.OwnerPaymentQrHelper
+import com.thecorporatedeveloper.rentbillbook.core.paymentqr.ResolvedBillPaymentQr
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -105,10 +113,16 @@ import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbKeyValueRow
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbOutlinedButton
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbPrimaryButton
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbTopBar
+import androidx.compose.material.icons.automirrored.filled.Chat
+import com.thecorporatedeveloper.rentbillbook.core.common.WhatsAppPdfShareResult
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.EntityDeleteArchiveDialog
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RentBillBookLogo
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.StatusPill
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.WhatsAppFallbackPayload
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.WhatsAppShareFallbackDialog
 import com.thecorporatedeveloper.rentbillbook.domain.model.BulkEligibilityStatus
 import com.thecorporatedeveloper.rentbillbook.domain.model.BulkGenerationSummary
+import com.thecorporatedeveloper.rentbillbook.domain.model.EntityDeleteImpact
 import com.thecorporatedeveloper.rentbillbook.domain.usecase.BillingEngine
 import com.thecorporatedeveloper.rentbillbook.feature.electricity.SegmentTabButton
 import com.thecorporatedeveloper.rentbillbook.feature.main.RentBillBookUiState
@@ -147,7 +161,8 @@ fun BillListScreen(
     onGenerateIndividual: (String?) -> Unit,
     onGenerateBulk: (String?) -> Unit,
     onOpenPaymentHistory: () -> Unit,
-    onRecordPayment: () -> Unit
+    onRecordPayment: () -> Unit,
+    onRecordReadingAndBill: (String?) -> Unit = onGenerateIndividual
 ) {
     val months = remember(state.bills) {
         val billMonths = state.bills
@@ -158,9 +173,9 @@ fun BillListScreen(
             .sortedDescending()
         listOf("ALL") + combined
     }
-    var selectedMonth by remember { mutableStateOf(DateUtils.currentYearMonth()) }
+    var selectedMonth by rememberSaveable { mutableStateOf("ALL") }
     var selectedPropertyId by remember(propertyIdFilter) { mutableStateOf(propertyIdFilter ?: "") }
-    var statusFilter by remember { mutableStateOf("ALL") }
+    var statusFilter by rememberSaveable { mutableStateOf("ALL") }
     var showMonthMenu by remember { mutableStateOf(false) }
     var showPropMenu by remember { mutableStateOf(false) }
 
@@ -312,7 +327,7 @@ fun BillListScreen(
                                     )
                                     Spacer(Modifier.width(8.dp))
                                     Text(
-                                        if (selectedMonth == "ALL") "All Months" else DateUtils.formatMonthLabel(selectedMonth),
+                                        if (selectedMonth == "ALL") stringResource(R.string.label_all_months) else DateUtils.formatMonthLabel(selectedMonth),
                                         style = MaterialTheme.typography.labelLarge,
                                         color = NavyPrimary,
                                         fontWeight = FontWeight.SemiBold,
@@ -331,7 +346,7 @@ fun BillListScreen(
                             DropdownMenu(expanded = showMonthMenu, onDismissRequest = { showMonthMenu = false }) {
                                 months.forEach { m ->
                                     DropdownMenuItem(
-                                        text = { Text(if (m == "ALL") "All Months" else DateUtils.formatMonthLabel(m)) },
+                                        text = { Text(if (m == "ALL") stringResource(R.string.label_all_months) else DateUtils.formatMonthLabel(m)) },
                                         onClick = { selectedMonth = m; showMonthMenu = false },
                                         modifier = Modifier.testTag("bill_month_option_$m")
                                     )
@@ -362,7 +377,7 @@ fun BillListScreen(
                                     )
                                     Spacer(Modifier.width(8.dp))
                                     Text(
-                                        propsById[selectedPropertyId]?.propertyName ?: "All Properties",
+                                        propsById[selectedPropertyId]?.propertyName ?: stringResource(R.string.label_all_properties),
                                         style = MaterialTheme.typography.labelLarge,
                                         color = NavyPrimary,
                                         fontWeight = FontWeight.SemiBold,
@@ -380,7 +395,7 @@ fun BillListScreen(
                             }
                             DropdownMenu(expanded = showPropMenu, onDismissRequest = { showPropMenu = false }) {
                                 DropdownMenuItem(
-                                    text = { Text("All Properties") },
+                                    text = { Text(stringResource(R.string.label_all_properties)) },
                                     onClick = { selectedPropertyId = ""; showPropMenu = false }
                                 )
                                 state.properties.forEach { p ->
@@ -397,10 +412,10 @@ fun BillListScreen(
                 item {
                     RbbFilterChipsRow(
                         options = listOf(
-                            "ALL" to "All (${scopedBills.size})",
-                            "NOT_PAID" to "Unpaid (${scopedBills.count { it.status == "NOT_PAID" }})",
-                            "PARTIALLY_PAID" to "Partial (${scopedBills.count { it.status == "PARTIALLY_PAID" }})",
-                            "PAID" to "Paid (${scopedBills.count { it.status == "PAID" }})"
+                            "ALL" to "${stringResource(R.string.filter_all)} (${scopedBills.size})",
+                            "NOT_PAID" to "${stringResource(R.string.status_not_paid)} (${scopedBills.count { it.status == "NOT_PAID" }})",
+                            "PARTIALLY_PAID" to "${stringResource(R.string.status_partial)} (${scopedBills.count { it.status == "PARTIALLY_PAID" }})",
+                            "PAID" to "${stringResource(R.string.status_paid)} (${scopedBills.count { it.status == "PAID" }})"
                         ),
                         selectedKey = statusFilter,
                         onSelect = { statusFilter = it }
@@ -413,8 +428,8 @@ fun BillListScreen(
                             icon = Icons.AutoMirrored.Filled.ReceiptLong,
                             title = stringResource(R.string.no_bills_title),
                             subtitle = stringResource(R.string.no_bills_subtitle),
-                            actionLabel = "Generate Individual Bill",
-                            onAction = { onGenerateIndividual(selectedPropertyId.ifBlank { null }) }
+                            actionLabel = stringResource(R.string.action_record_reading_and_bill),
+                            onAction = { onRecordReadingAndBill(selectedPropertyId.ifBlank { null }) }
                         )
                     }
                 } else {
@@ -497,18 +512,18 @@ fun BillListScreen(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                RbbOutlinedButton(
-                    text = "Individual Bill",
-                    icon = Icons.Filled.Add,
-                    onClick = { onGenerateIndividual(selectedPropertyId.ifBlank { null }) },
-                    modifier = Modifier.weight(1f),
+                RbbPrimaryButton(
+                    text = stringResource(R.string.action_reading_and_bill_short),
+                    icon = Icons.Filled.Bolt,
+                    onClick = { onRecordReadingAndBill(selectedPropertyId.ifBlank { null }) },
+                    modifier = Modifier.weight(1.15f),
                     testTag = "generate_individual_bill_btn"
                 )
-                RbbPrimaryButton(
-                    text = "Generate All",
+                RbbOutlinedButton(
+                    text = stringResource(R.string.action_generate_all),
                     icon = Icons.Filled.Layers,
                     onClick = { onGenerateBulk(selectedPropertyId.ifBlank { null }) },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(0.85f),
                     testTag = "generate_bulk_bills_btn"
                 )
             }
@@ -1159,7 +1174,8 @@ fun BillDetailsScreen(
     onOpenPdfPreview: () -> Unit,
     onRecordPayment: () -> Unit,
     onOpenPaymentDetails: (String) -> Unit,
-    onDeleted: () -> Unit = onBack
+    onDeleted: () -> Unit = onBack,
+    onEditTenant: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val bill = state.bills.firstOrNull { it.billId == billId }
@@ -1184,7 +1200,8 @@ fun BillDetailsScreen(
     }
     var lineItems by remember(billId) { mutableStateOf<List<BillLineItemEntity>>(emptyList()) }
     var showCorrectionDialog by remember { mutableStateOf(false) }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var billDeleteImpact by remember { mutableStateOf<EntityDeleteImpact?>(null) }
+    var whatsAppFallback by remember { mutableStateOf<WhatsAppFallbackPayload?>(null) }
     var isMutating by remember { mutableStateOf(false) }
 
     LaunchedEffect(billId, bill?.correctionVersion) {
@@ -1262,7 +1279,11 @@ fun BillDetailsScreen(
                 hasActivePayments = hasActivePayments,
                 onBack = onBack,
                 onEdit = { if (!hasActivePayments) showCorrectionDialog = true },
-                onDelete = { if (!hasActivePayments) showDeleteConfirm = true },
+                onDelete = {
+                    viewModel.getBillDeleteImpact(bill.billId) { impact ->
+                        billDeleteImpact = impact
+                    }
+                },
                 onShare = { viewModel.shareBillPdf(bill) }
             )
         }
@@ -1318,55 +1339,80 @@ fun BillDetailsScreen(
             )
         }
 
-        // 6. Prominent Bill Actions (Preview / PDF + Record Payment)
+        // 6. Prominent Bill Actions (Share via WhatsApp + Preview / PDF + Record Payment)
         item(key = "bill_actions") {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedButton(
-                    onClick = onOpenPdfPreview,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 50.dp)
-                        .testTag("bill_preview_pdf_btn"),
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.5.dp, BrandBlue),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = SurfaceWhite,
-                        contentColor = NavyPrimary
-                    ),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)
+                RbbPrimaryButton(
+                    text = stringResource(R.string.action_share_via_whatsapp),
+                    icon = Icons.AutoMirrored.Filled.Chat,
+                    containerColor = StatusGreen,
+                    onClick = {
+                        viewModel.shareBillDirectWhatsApp(context, bill) { result, pdfFile, message, tId ->
+                            if (result !is WhatsAppPdfShareResult.LaunchedDirect) {
+                                whatsAppFallback = WhatsAppFallbackPayload(
+                                    result = result,
+                                    pdfFile = pdfFile,
+                                    message = message,
+                                    tenantId = tId,
+                                    rawMobile = tenant?.mobileNumber,
+                                    shareTitle = pdfFile.name
+                                )
+                            }
+                        }
+                    },
+                    testTag = "bill_share_whatsapp_direct_btn"
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Download,
-                        contentDescription = null,
-                        tint = BrandBlue,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.action_preview_pdf),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = NavyPrimary,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                        textAlign = TextAlign.Center,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                    OutlinedButton(
+                        onClick = onOpenPdfPreview,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 50.dp)
+                            .testTag("bill_preview_pdf_btn"),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.5.dp, BrandBlue),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = SurfaceWhite,
+                            contentColor = NavyPrimary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Download,
+                            contentDescription = null,
+                            tint = BrandBlue,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.action_preview_pdf),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = NavyPrimary,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            textAlign = TextAlign.Center,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
 
-                if (bill.remainingAmountPaise > 0L) {
-                    RbbGradientPillButton(
-                        text = stringResource(R.string.record_payment_title),
-                        icon = Icons.Filled.CurrencyRupee,
-                        onClick = onRecordPayment,
-                        modifier = Modifier.weight(1f),
-                        testTag = "bill_record_payment_btn"
-                    )
+                    if (bill.remainingAmountPaise > 0L) {
+                        RbbGradientPillButton(
+                            text = stringResource(R.string.record_payment_title),
+                            icon = Icons.Filled.CurrencyRupee,
+                            onClick = onRecordPayment,
+                            modifier = Modifier.weight(1f),
+                            testTag = "bill_record_payment_btn"
+                        )
+                    }
                 }
             }
         }
@@ -1404,39 +1450,36 @@ fun BillDetailsScreen(
         )
     }
 
-    if (showDeleteConfirm) {
-        AlertDialog(
-            onDismissRequest = { if (!isMutating) showDeleteConfirm = false },
-            title = { Text(stringResource(R.string.dialog_delete_bill_title)) },
-            text = {
-                Text(stringResource(R.string.dialog_delete_bill_message, bill.billNumber))
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !isMutating,
-                    onClick = {
-                        if (isMutating) return@TextButton
-                        isMutating = true
-                        viewModel.deleteUnpaidBill(bill.billId) { res ->
-                            isMutating = false
-                            res.onSuccess {
-                                showDeleteConfirm = false
-                                viewModel.showMessage(context.getString(R.string.msg_bill_deleted, bill.billNumber))
-                                onDeleted()
-                            }.onFailure { err ->
-                                showDeleteConfirm = false
-                                viewModel.showMessage(err.message ?: context.getString(R.string.msg_bill_delete_failed))
-                            }
-                        }
-                    },
-                    modifier = Modifier.testTag("confirm_delete_bill_btn")
-                ) { Text(stringResource(R.string.action_delete), color = StatusRed, fontWeight = FontWeight.Bold) }
-            },
-            dismissButton = {
-                TextButton(enabled = !isMutating, onClick = { showDeleteConfirm = false }) {
-                    Text(stringResource(R.string.action_cancel))
+    if (billDeleteImpact != null) {
+        EntityDeleteArchiveDialog(
+            entityLabel = stringResource(R.string.label_bill),
+            impact = billDeleteImpact!!,
+            isProcessing = isMutating,
+            onConfirm = {
+                if (isMutating) return@EntityDeleteArchiveDialog
+                isMutating = true
+                viewModel.deleteBillCascade(bill.billId) { res ->
+                    isMutating = false
+                    res.onSuccess {
+                        billDeleteImpact = null
+                        viewModel.showMessage(context.getString(R.string.msg_bill_deleted, bill.billNumber))
+                        onDeleted()
+                    }.onFailure { err ->
+                        billDeleteImpact = null
+                        viewModel.showMessage(err.message ?: context.getString(R.string.msg_bill_delete_failed))
+                    }
                 }
-            }
+            },
+            onDismiss = { if (!isMutating) billDeleteImpact = null }
+        )
+    }
+
+    if (whatsAppFallback != null) {
+        WhatsAppShareFallbackDialog(
+            payload = whatsAppFallback!!,
+            context = context,
+            onEditTenant = onEditTenant,
+            onDismiss = { whatsAppFallback = null }
         )
     }
 }
@@ -1540,17 +1583,47 @@ fun BillPdfPreviewScreen(
     billId: String,
     state: RentBillBookUiState,
     viewModel: RentBillBookViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onEditTenant: (String) -> Unit = {}
 ) {
+    val context = LocalContext.current
     val appLocale = LocalAppLocale.current
     val bill = state.bills.firstOrNull { it.billId == billId }
     val unit = bill?.let { b -> state.units.firstOrNull { it.unitId == b.unitId } }
     val property = bill?.let { b -> state.properties.firstOrNull { it.propertyId == b.propertyId } }
     val tenant = bill?.let { b -> state.tenants.firstOrNull { it.tenantId == b.tenantId } }
     var lineItems by remember(billId) { mutableStateOf<List<BillLineItemEntity>>(emptyList()) }
+    var whatsAppFallback by remember { mutableStateOf<WhatsAppFallbackPayload?>(null) }
+    var resolvedQr by remember { mutableStateOf<ResolvedBillPaymentQr?>(null) }
 
     LaunchedEffect(billId) {
         lineItems = viewModel.getLineItems(billId)
+    }
+
+    LaunchedEffect(
+        state.landlord?.paymentOwnerName,
+        state.landlord?.paymentUpiId,
+        state.landlord?.paymentInstructions,
+        state.landlord?.paymentQrImagePath,
+        state.landlord?.paymentQrSha256
+    ) {
+        val nextQr = withContext(Dispatchers.IO) {
+            OwnerPaymentQrHelper.resolveQrForBill(context, state.landlord, generatedSizePx = 420)
+        }
+        val old = resolvedQr
+        resolvedQr = nextQr
+        if (old != null && old.bitmap !== nextQr?.bitmap && !old.bitmap.isRecycled) {
+            old.bitmap.recycle()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            resolvedQr?.bitmap?.let { bmp ->
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+            resolvedQr = null
+        }
     }
 
     Scaffold(
@@ -1688,6 +1761,83 @@ fun BillPdfPreviewScreen(
                         }
                     }
 
+                    resolvedQr?.let { qr ->
+                        Spacer(Modifier.height(14.dp))
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("bill_preview_scan_and_pay_card"),
+                            shape = RoundedCornerShape(14.dp),
+                            color = IceBlueSurface,
+                            border = BorderStroke(1.dp, BorderSubtle)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    text = stringResource(R.string.pdf_scan_and_pay_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = NavyPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Surface(
+                                        modifier = Modifier.size(104.dp),
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = Color.White,
+                                        border = BorderStroke(1.dp, BorderSubtle)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(6.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (!qr.bitmap.isRecycled) {
+                                                Image(
+                                                    bitmap = qr.bitmap.asImageBitmap(),
+                                                    contentDescription = stringResource(R.string.payment_qr_preview_cd),
+                                                    contentScale = ContentScale.Fit,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        qr.ownerName?.takeIf { it.isNotBlank() }?.let { owner ->
+                                            Text(
+                                                text = stringResource(R.string.pdf_scan_and_pay_owner, owner),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = NavyPrimary,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                        qr.upiId?.takeIf { it.isNotBlank() }?.let { upi ->
+                                            Text(
+                                                text = stringResource(R.string.pdf_scan_and_pay_upi, upi),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = NavyPrimary,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                        Text(
+                                            text = qr.instructions?.takeIf { it.isNotBlank() }
+                                                ?: stringResource(R.string.payment_qr_default_instructions),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     Spacer(Modifier.height(14.dp))
                     Text(
                         "${stringResource(R.string.label_billing_period_plain)}: ${DateUtils.formatStoredBillPeriodLabel(bill.billingPeriodStart, bill.billingPeriodEnd, locale = appLocale)}",
@@ -1702,21 +1852,43 @@ fun BillPdfPreviewScreen(
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 RbbPrimaryButton(
-                    text = stringResource(R.string.action_whatsapp),
-                    icon = Icons.Filled.Share,
+                    text = stringResource(R.string.action_share_via_whatsapp),
+                    icon = Icons.AutoMirrored.Filled.Chat,
                     containerColor = StatusGreen,
-                    onClick = { viewModel.shareBillPdf(bill, preferWhatsApp = true) },
-                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        viewModel.shareBillDirectWhatsApp(context, bill) { result, pdfFile, message, tId ->
+                            if (result !is WhatsAppPdfShareResult.LaunchedDirect) {
+                                whatsAppFallback = WhatsAppFallbackPayload(
+                                    result = result,
+                                    pdfFile = pdfFile,
+                                    message = message,
+                                    tenantId = tId,
+                                    rawMobile = tenant?.mobileNumber,
+                                    shareTitle = pdfFile.name
+                                )
+                            }
+                        }
+                    },
+                    modifier = Modifier.weight(1.25f),
                     testTag = "share_bill_whatsapp_btn"
                 )
                 RbbOutlinedButton(
                     text = stringResource(R.string.action_share),
                     icon = Icons.Filled.Print,
                     onClick = { viewModel.shareBillPdf(bill, preferWhatsApp = false) },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(0.75f),
                     testTag = "share_bill_pdf_btn"
                 )
             }
         }
+    }
+
+    if (whatsAppFallback != null) {
+        WhatsAppShareFallbackDialog(
+            payload = whatsAppFallback!!,
+            context = context,
+            onEditTenant = onEditTenant,
+            onDismiss = { whatsAppFallback = null }
+        )
     }
 }

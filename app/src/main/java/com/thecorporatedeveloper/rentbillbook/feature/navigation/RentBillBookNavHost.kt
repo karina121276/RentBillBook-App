@@ -45,6 +45,7 @@ import com.thecorporatedeveloper.rentbillbook.feature.billing.BillListScreen
 import com.thecorporatedeveloper.rentbillbook.feature.billing.BillPdfPreviewScreen
 import com.thecorporatedeveloper.rentbillbook.feature.billing.GenerateBulkBillsScreen
 import com.thecorporatedeveloper.rentbillbook.feature.billing.GenerateIndividualBillScreen
+import com.thecorporatedeveloper.rentbillbook.feature.billing.RecordReadingAndBillScreen
 import com.thecorporatedeveloper.rentbillbook.feature.dashboard.DashboardScreen
 import com.thecorporatedeveloper.rentbillbook.feature.electricity.ElectricityRateScreen
 import com.thecorporatedeveloper.rentbillbook.feature.electricity.ElectricityReadingListScreen
@@ -70,16 +71,21 @@ import com.thecorporatedeveloper.rentbillbook.feature.settings.AppLanguageScreen
 import com.thecorporatedeveloper.rentbillbook.feature.settings.BackupRestoreExportScreen
 import com.thecorporatedeveloper.rentbillbook.feature.settings.DeviceManagementScreen
 import com.thecorporatedeveloper.rentbillbook.feature.settings.LandlordProfileScreen
+import com.thecorporatedeveloper.rentbillbook.feature.settings.PaymentQrSettingsScreen
 import com.thecorporatedeveloper.rentbillbook.feature.settings.SecurityPinSettingsScreen
 import com.thecorporatedeveloper.rentbillbook.feature.settings.SettingsScreen
 import com.thecorporatedeveloper.rentbillbook.feature.settings.ThemeAppearanceScreen
 import com.thecorporatedeveloper.rentbillbook.feature.tenants.AddEditTenancyScreen
 import com.thecorporatedeveloper.rentbillbook.feature.tenants.AddEditTenantScreen
+import com.thecorporatedeveloper.rentbillbook.feature.tenants.BulkAddTenantsScreen
+import com.thecorporatedeveloper.rentbillbook.feature.tenants.CorrectTenancyScreen
 import com.thecorporatedeveloper.rentbillbook.feature.tenants.MoveOutScreen
 import com.thecorporatedeveloper.rentbillbook.feature.tenants.TenantDetailsScreen
 import com.thecorporatedeveloper.rentbillbook.feature.tenants.TenantDocumentsScreen
 import com.thecorporatedeveloper.rentbillbook.feature.tenants.TenantListScreen
 import com.thecorporatedeveloper.rentbillbook.feature.units.AddEditUnitScreen
+import com.thecorporatedeveloper.rentbillbook.feature.units.BulkCreateUnitsScreen
+import com.thecorporatedeveloper.rentbillbook.feature.units.RoomsScreen
 import com.thecorporatedeveloper.rentbillbook.feature.units.UnitDetailsScreen
 import com.thecorporatedeveloper.rentbillbook.feature.units.UnitListScreen
 import com.thecorporatedeveloper.rentbillbook.ui.theme.ScreenBackground
@@ -117,18 +123,19 @@ fun RentBillBookNavHost(
         when (target.action) {
             NotificationHelper.ACTION_RECORD_READING -> {
                 navController.navigate(
-                    Routes.recordReading(
+                    Routes.recordReadingAndBill(
                         propertyId = target.propertyId,
-                        unitId = target.unitId
+                        unitId = target.unitId,
+                        tenancyId = target.tenancyId
                     )
                 ) { launchSingleTop = true }
             }
             NotificationHelper.ACTION_GENERATE_BILL -> {
                 navController.navigate(
-                    Routes.generateIndividualBill(
+                    Routes.recordReadingAndBill(
                         propertyId = target.propertyId,
-                        tenancyId = target.tenancyId,
-                        yearMonth = target.yearMonth
+                        unitId = target.unitId,
+                        tenancyId = target.tenancyId
                     )
                 ) { launchSingleTop = true }
             }
@@ -189,25 +196,25 @@ fun RentBillBookNavHost(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: Routes.HOME
 
-    // Bottom navigation shown on primary 5 tabs & list destinations, hidden on forms/PDF/settings/reports/PIN
+    // Bottom navigation shown on primary 5 tabs: Home | Properties | Rooms | Bills | Payments
     val showBottomBar = remember(currentRoute) {
         currentRoute == Routes.HOME ||
             currentRoute == Routes.PROPERTIES ||
+            currentRoute == Routes.ROOMS ||
             currentRoute.startsWith("bill_list") ||
-            currentRoute.startsWith("payment_history") ||
-            currentRoute.startsWith("unit_list") ||
-            currentRoute.startsWith("tenant_list")
+            currentRoute.startsWith("payment_history")
     }
 
     val activeTab = remember(currentRoute) {
         when {
             currentRoute == Routes.HOME -> "home"
             currentRoute == Routes.PROPERTIES ||
-                currentRoute.startsWith("property_details") ||
+                currentRoute.startsWith("property_details") -> "properties"
+            currentRoute == Routes.ROOMS ||
                 currentRoute.startsWith("unit_list") ||
-                currentRoute.startsWith("unit_details") -> "properties"
-            currentRoute.startsWith("tenant_list") ||
-                currentRoute.startsWith("tenant_details") -> "tenants"
+                currentRoute.startsWith("unit_details") ||
+                currentRoute.startsWith("tenant_list") ||
+                currentRoute.startsWith("tenant_details") -> "rooms"
             currentRoute.startsWith("bill_list") -> "bills"
             currentRoute.startsWith("payment_history") -> "payments"
             else -> "home"
@@ -235,7 +242,7 @@ fun RentBillBookNavHost(
         if (route == null) return false
         return route == Routes.HOME ||
             route == Routes.PROPERTIES ||
-            route == Routes.TENANT_LIST ||
+            route == Routes.ROOMS ||
             route == Routes.BILL_LIST ||
             route == Routes.PAYMENT_HISTORY
     }
@@ -244,7 +251,7 @@ fun RentBillBookNavHost(
         val target = when (tab) {
             "home" -> Routes.HOME
             "properties" -> Routes.PROPERTIES
-            "tenants" -> Routes.tenantList()
+            "rooms" -> Routes.ROOMS
             "bills" -> Routes.billList()
             "payments" -> Routes.paymentHistory()
             else -> Routes.HOME
@@ -254,7 +261,7 @@ fun RentBillBookNavHost(
         val alreadyAtExactRoot = when (tab) {
             "home" -> currentRoute == Routes.HOME
             "properties" -> currentRoute == Routes.PROPERTIES
-            "tenants" -> currentRoute == Routes.TENANT_LIST && !hasQueryFilter
+            "rooms" -> currentRoute == Routes.ROOMS
             "bills" -> currentRoute == Routes.BILL_LIST && !hasQueryFilter
             "payments" -> currentRoute == Routes.PAYMENT_HISTORY && !hasQueryFilter
             else -> false
@@ -373,14 +380,19 @@ fun RentBillBookNavHost(
                         onOpenNotifications = { safeNavigate(Routes.NOTIFICATIONS) },
                         onOpenSettings = { safeNavigate(Routes.SETTINGS) },
                         onOpenProperties = { navigateToTabRoot("properties") },
-                        onOpenTenants = { navigateToTabRoot("tenants") },
+                        onOpenTenants = { safeNavigate(Routes.tenantList()) },
+                        onOpenRooms = { navigateToTabRoot("rooms") },
                         onAddProperty = { safeNavigate(Routes.addEditProperty()) },
+                        onEditProperty = { propId -> safeNavigate(Routes.addEditProperty(propId)) },
                         onAddUnit = { propId -> safeNavigate(Routes.addEditUnit(propId)) },
+                        onBulkCreateUnits = { propId -> safeNavigate(Routes.bulkCreateUnits(propId)) },
                         onRecordReading = { safeNavigate(Routes.recordReading()) },
-                        onGenerateBill = { safeNavigate(Routes.generateIndividualBill()) },
+                        onRecordReadingAndBill = { safeNavigate(Routes.recordReadingAndBill()) },
+                        onGenerateBill = { safeNavigate(Routes.recordReadingAndBill()) },
                         onGenerateBulkBills = { safeNavigate(Routes.generateBulkBills()) },
                         onRecordPayment = { safeNavigate(Routes.recordPayment()) },
                         onAddTenant = { safeNavigate(Routes.addEditTenant()) },
+                        onBulkAddTenants = { safeNavigate(Routes.BULK_ADD_TENANTS) },
                         onAddTenancy = { safeNavigate(Routes.addEditTenancy()) },
                         onOpenBills = { navigateToTabRoot("bills") },
                         onOpenPayments = { navigateToTabRoot("payments") },
@@ -398,7 +410,19 @@ fun RentBillBookNavHost(
                         state = state,
                         onOpenProperty = { id -> safeNavigate(Routes.propertyDetails(id)) },
                         onAddProperty = { safeNavigate(Routes.addEditProperty()) },
-                        onOpenTenants = { navigateToTabRoot("tenants") }
+                        onOpenTenants = { safeNavigate(Routes.tenantList()) }
+                    )
+                }
+
+                // Screen 06b: Rooms Tab Root (V2 Part 4)
+                composable(Routes.ROOMS) {
+                    RoomsScreen(
+                        state = state,
+                        onOpenUnitDetails = { unitId -> safeNavigate(Routes.unitDetails(unitId)) },
+                        onManageTenants = { safeNavigate(Routes.tenantList()) },
+                        onAddUnit = { propId -> safeNavigate(Routes.addEditUnit(propId)) },
+                        onBulkCreateUnits = { propId -> safeNavigate(Routes.bulkCreateUnits(propId)) },
+                        onAddProperty = { safeNavigate(Routes.addEditProperty()) }
                     )
                 }
 
@@ -415,6 +439,7 @@ fun RentBillBookNavHost(
                         onEditProperty = { safeNavigate(Routes.addEditProperty(propId)) },
                         onOpenUnitDetails = { unitId -> safeNavigate(Routes.unitDetails(unitId)) },
                         onAddUnit = { safeNavigate(Routes.addEditUnit(propId)) },
+                        onBulkCreateUnits = { safeNavigate(Routes.bulkCreateUnits(propId)) },
                         onOpenTenantDetails = { tenantId -> safeNavigate(Routes.tenantDetails(tenantId)) },
                         onAddTenant = { safeNavigate(Routes.addEditTenant(propertyId = propId)) },
                         onAssignTenant = { safeNavigate(Routes.addEditTenancy(propertyId = propId)) }
@@ -437,6 +462,9 @@ fun RentBillBookNavHost(
                             if (propId.isNullOrBlank()) {
                                 navController.navigate(Routes.propertyDetails(savedId))
                             }
+                        },
+                        onDeleted = {
+                            navController.popBackStack(Routes.PROPERTIES, inclusive = false)
                         }
                     )
                 }
@@ -463,7 +491,7 @@ fun RentBillBookNavHost(
                     )
                 }
 
-                // Screen 09b: Unit Details (opened when tapping a room/flat/shop/office)
+                // Screen 09b: Room / Unit Details (V2 Part 4)
                 composable(
                     route = Routes.UNIT_DETAILS,
                     arguments = listOf(navArgument("unitId") { type = NavType.StringType })
@@ -472,6 +500,7 @@ fun RentBillBookNavHost(
                     UnitDetailsScreen(
                         unitId = unitId,
                         state = state,
+                        viewModel = viewModel,
                         onBack = { navController.popBackStack() },
                         onEditUnit = { propId, uId -> safeNavigate(Routes.addEditUnit(propId, uId)) },
                         onAssignTenant = { propId, uId ->
@@ -482,7 +511,15 @@ fun RentBillBookNavHost(
                         onChangeUnit = { tenancyId ->
                             safeNavigate(Routes.addEditTenancy(tenancyId = tenancyId, focusUnitChange = true))
                         },
-                        onRecordReading = { propId, uId -> safeNavigate(Routes.recordReading(propId, uId)) }
+                        onRecordReading = { propId, uId -> safeNavigate(Routes.recordReading(propId, uId)) },
+                        onRecordReadingAndBill = { propId, uId, tcyId ->
+                            safeNavigate(Routes.recordReadingAndBill(propertyId = propId, unitId = uId, tenancyId = tcyId))
+                        },
+                        onViewBills = { propId, tenId -> safeNavigate(Routes.billList(propertyId = propId, tenantId = tenId)) },
+                        onViewPayments = { propId, tenId -> safeNavigate(Routes.paymentHistory(propertyId = propId, tenantId = tenId)) },
+                        onCorrectTenancy = { tenancyId -> safeNavigate(Routes.correctTenancy(tenancyId)) },
+                        onEndTenancy = { tenancyId -> safeNavigate(Routes.moveOut(tenancyId)) },
+                        onDeleted = { navController.popBackStack() }
                     )
                 }
 
@@ -503,6 +540,7 @@ fun RentBillBookNavHost(
                         viewModel = viewModel,
                         onBack = { navController.popBackStack() },
                         onSaved = { navController.popBackStack() },
+                        onDeleted = { navController.popBackStack() },
                         onAddProperty = {
                             navController.popBackStack()
                             navController.navigate(Routes.addEditProperty()) { launchSingleTop = true }
@@ -510,7 +548,23 @@ fun RentBillBookNavHost(
                     )
                 }
 
-                // Screen 11: Tenant List (also Tenants bottom tab root when propertyId is null)
+                // Screen 10b: Bulk Create Rooms / Shops (V2 Part 7)
+                composable(
+                    route = Routes.BULK_CREATE_UNITS,
+                    arguments = listOf(
+                        navArgument("propertyId") { type = NavType.StringType; nullable = true; defaultValue = null }
+                    )
+                ) { entry ->
+                    BulkCreateUnitsScreen(
+                        initialPropertyId = entry.arguments?.getString("propertyId"),
+                        state = state,
+                        viewModel = viewModel,
+                        onBack = { navController.popBackStack() },
+                        onCreatedDone = { navController.popBackStack() }
+                    )
+                }
+
+                // Screen 11: Tenant List (accessed from Rooms -> Manage Tenants, Dashboard, or Property)
                 composable(
                     route = Routes.TENANT_LIST,
                     arguments = listOf(navArgument("propertyId") { type = NavType.StringType; nullable = true; defaultValue = null })
@@ -519,16 +573,15 @@ fun RentBillBookNavHost(
                     TenantListScreen(
                         propertyIdFilter = propId,
                         state = state,
-                        onBack = if (!propId.isNullOrBlank()) {
-                            { navController.popBackStack() }
-                        } else null,
+                        onBack = { navController.popBackStack() },
                         onAddTenant = { safeNavigate(Routes.addEditTenant()) },
+                        onBulkAddTenants = { safeNavigate(Routes.BULK_ADD_TENANTS) },
                         onOpenTenantDetails = { id -> safeNavigate(Routes.tenantDetails(id)) },
                         onOpenSettings = { safeNavigate(Routes.SETTINGS) { launchSingleTop = true } }
                     )
                 }
 
-                // Screen 12: Tenant Details (WhatsApp-style 5-tab layout)
+                // Screen 12: Tenant Details (Multi-Room V2 + 5-tab layout)
                 composable(
                     route = Routes.TENANT_DETAILS,
                     arguments = listOf(navArgument("tenantId") { type = NavType.StringType })
@@ -549,12 +602,16 @@ fun RentBillBookNavHost(
                         onOpenDeposit = { tenancyId -> safeNavigate(Routes.depositDetails(tenancyId = tenancyId, tenantId = tenantId)) },
                         onOpenBillDetails = { billId -> safeNavigate(Routes.billDetails(billId)) },
                         onGenerateBill = { propId, tenancyId ->
-                            safeNavigate(Routes.generateIndividualBill(propertyId = propId, tenancyId = tenancyId))
+                            safeNavigate(Routes.recordReadingAndBill(propertyId = propId, tenancyId = tenancyId))
                         },
                         onOpenPaymentDetails = { paymentId -> safeNavigate(Routes.paymentDetails(paymentId)) },
                         onRecordPayment = { safeNavigate(Routes.recordPayment(tenantId = tenantId)) },
                         onOpenReadingDetails = { readingId -> safeNavigate(Routes.readingDetails(readingId)) },
-                        onRecordReading = { propId, unitId -> safeNavigate(Routes.recordReading(propId, unitId)) }
+                        onRecordReading = { propId, unitId -> safeNavigate(Routes.recordReading(propId, unitId)) },
+                        onCorrectTenancy = { tenancyId -> safeNavigate(Routes.correctTenancy(tenancyId)) },
+                        onRecordReadingAndBill = { propId, unitId, tenancyId ->
+                            safeNavigate(Routes.recordReadingAndBill(propertyId = propId, unitId = unitId, tenancyId = tenancyId))
+                        }
                     )
                 }
 
@@ -579,13 +636,24 @@ fun RentBillBookNavHost(
                                 val hasVacantInProperty = !fromPropertyId.isNullOrBlank() &&
                                     state.units.any { it.propertyId == fromPropertyId && it.occupancyStatus != "OCCUPIED" }
                                 if (hasVacantInProperty) {
-                                    // Smoothly proceed to assign the newly added tenant to a vacant unit in this property
                                     navController.navigate(Routes.addEditTenancy(tenantId = savedId, propertyId = fromPropertyId))
                                 } else {
                                     navController.navigate(Routes.tenantDetails(savedId))
                                 }
                             }
-                        }
+                        },
+                        onDeleted = { navController.popBackStack() },
+                        onBulkAddTenants = { safeNavigate(Routes.BULK_ADD_TENANTS) }
+                    )
+                }
+
+                // Screen 13b: Bulk Add Tenants (V1.0.3)
+                composable(route = Routes.BULK_ADD_TENANTS) {
+                    BulkAddTenantsScreen(
+                        state = state,
+                        viewModel = viewModel,
+                        onBack = { navController.popBackStack() },
+                        onDone = { navController.popBackStack() }
                     )
                 }
 
@@ -629,6 +697,25 @@ fun RentBillBookNavHost(
                                 navController.navigate(Routes.tenantDetails(tenantId))
                             }
                         }
+                    )
+                }
+
+                // Screen 15b: Correct / Transfer / End / Remove Tenancy (V2 Part 3)
+                composable(
+                    route = Routes.CORRECT_TENANCY,
+                    arguments = listOf(navArgument("tenancyId") { type = NavType.StringType })
+                ) { entry ->
+                    val tcyId = entry.arguments?.getString("tenancyId") ?: ""
+                    CorrectTenancyScreen(
+                        tenancyId = tcyId,
+                        state = state,
+                        viewModel = viewModel,
+                        onBack = { navController.popBackStack() },
+                        onEndTenancy = { id ->
+                            navController.popBackStack()
+                            safeNavigate(Routes.moveOut(id))
+                        },
+                        onCompleted = { navController.popBackStack() }
                     )
                 }
 
@@ -735,7 +822,32 @@ fun RentBillBookNavHost(
                         onGenerateIndividual = { pId -> safeNavigate(Routes.generateIndividualBill(propertyId = pId)) },
                         onGenerateBulk = { pId -> safeNavigate(Routes.generateBulkBills(propertyId = pId)) },
                         onOpenPaymentHistory = { safeNavigate(Routes.paymentHistory(propId, tenId)) },
-                        onRecordPayment = { safeNavigate(Routes.recordPayment(tenantId = tenId)) }
+                        onRecordPayment = { safeNavigate(Routes.recordPayment(tenantId = tenId)) },
+                        onRecordReadingAndBill = { pId -> safeNavigate(Routes.recordReadingAndBill(propertyId = pId)) }
+                    )
+                }
+
+                // Screen 21b: Unified Record Reading & Generate Bill (V2 Parts 5 & 10)
+                composable(
+                    route = Routes.RECORD_READING_AND_BILL,
+                    arguments = listOf(
+                        navArgument("propertyId") { type = NavType.StringType; nullable = true; defaultValue = null },
+                        navArgument("unitId") { type = NavType.StringType; nullable = true; defaultValue = null },
+                        navArgument("tenancyId") { type = NavType.StringType; nullable = true; defaultValue = null }
+                    )
+                ) { entry ->
+                    RecordReadingAndBillScreen(
+                        preselectedPropertyId = entry.arguments?.getString("propertyId"),
+                        preselectedUnitId = entry.arguments?.getString("unitId"),
+                        preselectedTenancyId = entry.arguments?.getString("tenancyId"),
+                        state = state,
+                        viewModel = viewModel,
+                        onBack = { navController.popBackStack() },
+                        onBillGenerated = { billId ->
+                            navController.popBackStack()
+                            navController.navigate(Routes.billDetails(billId))
+                        },
+                        onEditProperty = { propId -> safeNavigate(Routes.addEditProperty(propId)) }
                     )
                 }
 
@@ -780,7 +892,7 @@ fun RentBillBookNavHost(
                         onBack = { navController.popBackStack() },
                         onSwitchToIndividual = {
                             navController.popBackStack()
-                            navController.navigate(Routes.generateIndividualBill(propertyId = propId))
+                            navController.navigate(Routes.recordReadingAndBill(propertyId = propId))
                         },
                         onDoneNavigateBills = {
                             navController.popBackStack()
@@ -803,7 +915,8 @@ fun RentBillBookNavHost(
                         onOpenPdfPreview = { safeNavigate(Routes.billPdfPreview(billId)) },
                         onRecordPayment = { safeNavigate(Routes.recordPayment(billId = billId)) },
                         onOpenPaymentDetails = { payId -> safeNavigate(Routes.paymentDetails(payId)) },
-                        onDeleted = { navController.popBackStack() }
+                        onDeleted = { navController.popBackStack() },
+                        onEditTenant = { tId -> safeNavigate(Routes.addEditTenant(tId)) }
                     )
                 }
 
@@ -816,7 +929,8 @@ fun RentBillBookNavHost(
                         billId = entry.arguments?.getString("billId") ?: "",
                         state = state,
                         viewModel = viewModel,
-                        onBack = { navController.popBackStack() }
+                        onBack = { navController.popBackStack() },
+                        onEditTenant = { tId -> safeNavigate(Routes.addEditTenant(tId)) }
                     )
                 }
 
@@ -881,7 +995,8 @@ fun RentBillBookNavHost(
                         viewModel = viewModel,
                         onBack = { navController.popBackStack() },
                         onViewReceipt = { safeNavigate(Routes.paymentReceipt(payId)) },
-                        onOpenProofs = { safeNavigate(Routes.paymentProof(payId)) }
+                        onOpenProofs = { safeNavigate(Routes.paymentProof(payId)) },
+                        onEditTenant = { tId -> safeNavigate(Routes.addEditTenant(tId)) }
                     )
                 }
 
@@ -894,7 +1009,8 @@ fun RentBillBookNavHost(
                         paymentId = entry.arguments?.getString("paymentId") ?: "",
                         state = state,
                         viewModel = viewModel,
-                        onBack = { navController.popBackStack() }
+                        onBack = { navController.popBackStack() },
+                        onEditTenant = { tId -> safeNavigate(Routes.addEditTenant(tId)) }
                     )
                 }
 
@@ -998,20 +1114,21 @@ fun RentBillBookNavHost(
                                 NotificationTypes.READING_REMINDER -> {
                                     if (!n.propertyId.isNullOrBlank() || !n.unitId.isNullOrBlank()) {
                                         safeNavigate(
-                                            Routes.recordReading(
+                                            Routes.recordReadingAndBill(
                                                 propertyId = n.propertyId,
-                                                unitId = n.unitId
+                                                unitId = n.unitId,
+                                                tenancyId = n.tenancyId
                                             )
                                         ) { launchSingleTop = true }
                                     } else {
                                         scope.launch {
                                             val rem = n.relatedEntityId?.let { viewModel.getReminderById(it) }
                                             if (rem != null) {
-                                                safeNavigate(Routes.recordReading(rem.propertyId, rem.unitId)) {
+                                                safeNavigate(Routes.recordReadingAndBill(rem.propertyId, rem.unitId, rem.tenancyId)) {
                                                     launchSingleTop = true
                                                 }
                                             } else {
-                                                safeNavigate(Routes.recordReading()) { launchSingleTop = true }
+                                                safeNavigate(Routes.recordReadingAndBill()) { launchSingleTop = true }
                                             }
                                         }
                                     }
@@ -1019,10 +1136,10 @@ fun RentBillBookNavHost(
                                 NotificationTypes.BILL_REMINDER -> {
                                     if (!n.propertyId.isNullOrBlank() || !n.tenancyId.isNullOrBlank()) {
                                         safeNavigate(
-                                            Routes.generateIndividualBill(
+                                            Routes.recordReadingAndBill(
                                                 propertyId = n.propertyId,
-                                                tenancyId = n.tenancyId,
-                                                yearMonth = n.billingPeriod
+                                                unitId = n.unitId,
+                                                tenancyId = n.tenancyId
                                             )
                                         ) { launchSingleTop = true }
                                     } else {
@@ -1030,14 +1147,14 @@ fun RentBillBookNavHost(
                                             val rem = n.relatedEntityId?.let { viewModel.getReminderById(it) }
                                             if (rem != null) {
                                                 safeNavigate(
-                                                    Routes.generateIndividualBill(
+                                                    Routes.recordReadingAndBill(
                                                         propertyId = rem.propertyId,
-                                                        tenancyId = rem.tenancyId,
-                                                        yearMonth = rem.billingPeriodStart.take(7)
+                                                        unitId = rem.unitId,
+                                                        tenancyId = rem.tenancyId
                                                     )
                                                 ) { launchSingleTop = true }
                                             } else {
-                                                safeNavigate(Routes.generateIndividualBill()) {
+                                                safeNavigate(Routes.recordReadingAndBill()) {
                                                     launchSingleTop = true
                                                 }
                                             }
@@ -1064,6 +1181,7 @@ fun RentBillBookNavHost(
                         viewModel = viewModel,
                         onBack = { navController.popBackStack() },
                         onOpenProfile = { safeNavigate(Routes.LANDLORD_PROFILE) { launchSingleTop = true } },
+                        onOpenPaymentQr = { safeNavigate(Routes.PAYMENT_QR_SETTINGS) { launchSingleTop = true } },
                         onOpenSecurity = { safeNavigate(Routes.SECURITY_PIN_SETTINGS) { launchSingleTop = true } },
                         onOpenDevices = { safeNavigate(Routes.DEVICE_MANAGEMENT) { launchSingleTop = true } },
                         onOpenLanguage = { safeNavigate(Routes.APP_LANGUAGE) { launchSingleTop = true } },
@@ -1079,6 +1197,15 @@ fun RentBillBookNavHost(
                 // Screen 38: Landlord Profile
                 composable(Routes.LANDLORD_PROFILE) {
                     LandlordProfileScreen(
+                        state = state,
+                        viewModel = viewModel,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                // Screen 38b: Payment QR & UPI Settings
+                composable(Routes.PAYMENT_QR_SETTINGS) {
+                    PaymentQrSettingsScreen(
                         state = state,
                         viewModel = viewModel,
                         onBack = { navController.popBackStack() }

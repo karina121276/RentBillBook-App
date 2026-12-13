@@ -133,7 +133,7 @@ class NavigationShimmerAndDiagnosticsTest {
             "shimmer_reports" to { ReportsOverviewScreen(loadingState, viewModel, {}, {}, {}, {}, {}, {}) },
             "shimmer_notifications" to { NotificationsScreen(loadingState, viewModel, {}, {}) },
             "shimmer_bill_details" to { BillDetailsScreen("b1", loadingState, viewModel, {}, {}, {}, {}, {}) },
-            "shimmer_room_details" to { UnitDetailsScreen("u1", loadingState, {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }) },
+            "shimmer_room_details" to { UnitDetailsScreen("u1", loadingState, null, {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }) },
             "shimmer_tenant_details" to { TenantDetailsScreen("t1", loadingState, viewModel, {}, {}, {}, {}, {}, {}, {}, {}, { _, _ -> }, {}, {}, {}, { _, _ -> }) }
         )
 

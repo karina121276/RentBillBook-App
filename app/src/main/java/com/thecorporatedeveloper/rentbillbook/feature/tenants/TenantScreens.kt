@@ -67,6 +67,7 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MeetingRoom
@@ -159,8 +160,9 @@ import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbSearchBar
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbTabItem
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbTopBar
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbWhatsAppTabBar
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.EntityDeleteArchiveDialog
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.StatusPill
-import com.thecorporatedeveloper.rentbillbook.domain.model.TenantType
+import com.thecorporatedeveloper.rentbillbook.domain.model.EntityDeleteImpact
 import com.thecorporatedeveloper.rentbillbook.domain.usecase.BillingEngine
 import com.thecorporatedeveloper.rentbillbook.feature.main.RentBillBookUiState
 import com.thecorporatedeveloper.rentbillbook.feature.main.RentBillBookViewModel
@@ -196,6 +198,7 @@ fun TenantListScreen(
     state: RentBillBookUiState,
     onBack: (() -> Unit)? = null,
     onAddTenant: () -> Unit,
+    onBulkAddTenants: (() -> Unit)? = null,
     onOpenTenantDetails: (String) -> Unit,
     onOpenSettings: (() -> Unit)? = null
 ) {
@@ -204,10 +207,11 @@ fun TenantListScreen(
 
     val unitsById = remember(state.units) { state.units.associateBy { it.unitId } }
     val propsById = remember(state.properties) { state.properties.associateBy { it.propertyId } }
-    val activeTenancyByTenant = remember(state.tenancies) {
-        state.tenancies.filter { it.tenancyStatus == "ACTIVE" }.associateBy { it.tenantId }
+    val activeTenanciesByTenant = remember(state.tenancies) {
+        state.tenancies.filter { it.tenancyStatus == "ACTIVE" }.groupBy { it.tenantId }
     }
     val allTenanciesByTenant = remember(state.tenancies) { state.tenancies.groupBy { it.tenantId } }
+    val appLocale = LocalAppLocale.current
 
     val propertyFilteredTenants = remember(state.tenants, state.tenancies, propertyIdFilter) {
         if (propertyIdFilter.isNullOrBlank()) state.tenants
@@ -221,7 +225,7 @@ fun TenantListScreen(
         propertyFilteredTenants,
         query,
         filter,
-        activeTenancyByTenant,
+        activeTenanciesByTenant,
         allTenanciesByTenant,
         unitsById
     ) {
@@ -240,7 +244,7 @@ fun TenantListScreen(
                 t.fullName.contains(trimmedQuery, ignoreCase = true) ||
                 matchesMobile ||
                 matchesAssignedUnit
-            val isActive = activeTenancyByTenant.containsKey(t.tenantId)
+            val isActive = !activeTenanciesByTenant[t.tenantId].isNullOrEmpty()
             val hasMovedOut = !isActive && tenantTenancies.isNotEmpty()
             val matchesFilter = when (filter) {
                 "ACTIVE" -> isActive
@@ -347,7 +351,7 @@ fun TenantListScreen(
                     RbbFilterChipsRow(
                         options = listOf(
                             "ALL" to "All (${propertyFilteredTenants.size})",
-                            "ACTIVE" to "Active (${propertyFilteredTenants.count { activeTenancyByTenant.containsKey(it.tenantId) }})",
+                            "ACTIVE" to "Active (${propertyFilteredTenants.count { !activeTenanciesByTenant[it.tenantId].isNullOrEmpty() }})",
                             "MOVED_OUT" to "Moved Out",
                             "UNASSIGNED" to "Unassigned"
                         ),
@@ -368,12 +372,27 @@ fun TenantListScreen(
                     }
                 } else {
                     items(filtered, key = { it.tenantId }) { tenant ->
-                        val activeTcy = activeTenancyByTenant[tenant.tenantId]
-                        val unit = activeTcy?.let { unitsById[it.unitId] }
-                        val prop = activeTcy?.let { propsById[it.propertyId] }
-                        val hasMovedOut = activeTcy == null && (allTenanciesByTenant[tenant.tenantId]?.isNotEmpty() == true)
+                        val activeTcys = activeTenanciesByTenant[tenant.tenantId].orEmpty()
+                            .sortedBy { unitsById[it.unitId]?.unitName.orEmpty().lowercase() }
+                        val roomNames = activeTcys.mapNotNull { unitsById[it.unitId]?.unitName }.distinct()
+                        val propNames = activeTcys.mapNotNull { propsById[it.propertyId]?.propertyName }.distinct()
+                        val hasMovedOut = activeTcys.isEmpty() && (allTenanciesByTenant[tenant.tenantId]?.isNotEmpty() == true)
                         val tenantBills = state.bills.filter { it.tenantId == tenant.tenantId }
                         val outstanding = BillingEngine.computeTenantOutstandingPaise(tenantBills, state.allocations)
+
+                        // Format Move-in date(s): single date if all active rooms share one date, else per-room dates
+                        val moveInDisplay = when {
+                            activeTcys.isEmpty() -> null
+                            activeTcys.map { it.moveInDate }.distinct().size == 1 -> {
+                                "${stringResource(R.string.label_move_in_short)}: ${DateUtils.formatDisplayDate(activeTcys.first().moveInDate, locale = appLocale)}"
+                            }
+                            else -> {
+                                activeTcys.joinToString(" • ") { tcy ->
+                                    val rName = unitsById[tcy.unitId]?.unitName ?: ""
+                                    "$rName: ${DateUtils.formatDisplayDate(tcy.moveInDate, locale = appLocale)}"
+                                }
+                            }
+                        }
 
                         RbbCard(
                             onClick = { onOpenTenantDetails(tenant.tenantId) },
@@ -413,31 +432,55 @@ fun TenantListScreen(
                                     }
                                     Spacer(Modifier.height(3.dp))
                                     val unitInfo = when {
-                                        unit != null -> "${unit.unitName} • ${prop?.propertyName ?: ""}"
-                                        hasMovedOut -> "Moved Out"
-                                        else -> "Unassigned"
+                                        roomNames.isNotEmpty() -> {
+                                            val roomsPart = roomNames.joinToString(", ")
+                                            val propsPart = propNames.joinToString(", ")
+                                            if (propsPart.isNotBlank()) "$roomsPart • $propsPart" else roomsPart
+                                        }
+                                        hasMovedOut -> stringResource(R.string.status_moved_out)
+                                        else -> stringResource(R.string.status_unassigned)
                                     }
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Icon(
-                                            Icons.Filled.Apartment,
+                                            Icons.Filled.MeetingRoom,
                                             contentDescription = null,
-                                            tint = NavyPrimary.copy(alpha = 0.7f),
+                                            tint = BrandBlue,
                                             modifier = Modifier.size(13.dp)
                                         )
                                         Spacer(Modifier.width(5.dp))
                                         Text(
                                             unitInfo,
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = TextSecondary,
-                                            maxLines = 1,
+                                            color = NavyPrimary,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                    }
+                                    if (!moveInDisplay.isNullOrBlank()) {
+                                        Spacer(Modifier.height(3.dp))
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                Icons.Filled.CalendarMonth,
+                                                contentDescription = null,
+                                                tint = TextMuted,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                            Spacer(Modifier.width(5.dp))
+                                            Text(
+                                                moveInDisplay,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextSecondary,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
                                 Spacer(Modifier.width(8.dp))
                                 Column(horizontalAlignment = Alignment.End) {
                                     when {
-                                        activeTcy != null -> StatusPill(
+                                        activeTcys.isNotEmpty() -> StatusPill(
                                             stringResource(R.string.status_active),
                                             SoftGreenSurface,
                                             StatusGreen
@@ -447,7 +490,7 @@ fun TenantListScreen(
                                             SoftOrangeSurface,
                                             StatusOrange
                                         )
-                                        else -> StatusPill("Unassigned", IceBlueSurface, NavyPrimary)
+                                        else -> StatusPill(stringResource(R.string.status_unassigned), IceBlueSurface, NavyPrimary)
                                     }
                                     if (outstanding > 0L) {
                                         Spacer(Modifier.height(6.dp))
@@ -474,16 +517,29 @@ fun TenantListScreen(
                 }
             }
 
-            Box(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(ScreenBackground)
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (onBulkAddTenants != null) {
+                    RbbOutlinedButton(
+                        text = stringResource(R.string.bulk_add_tenants_title),
+                        icon = Icons.Filled.Groups,
+                        borderColor = BrandBlue,
+                        contentColor = BrandBlue,
+                        onClick = onBulkAddTenants,
+                        modifier = Modifier.weight(1f),
+                        testTag = "bulk_add_tenants_bottom_btn"
+                    )
+                }
                 RbbPrimaryButton(
                     text = stringResource(R.string.add_tenant),
                     icon = Icons.Filled.Add,
                     onClick = onAddTenant,
+                    modifier = Modifier.weight(1f),
                     testTag = "add_tenant_bottom_btn"
                 )
             }
@@ -513,14 +569,20 @@ fun TenantDetailsScreen(
     onOpenPaymentDetails: (String) -> Unit,
     onRecordPayment: () -> Unit,
     onOpenReadingDetails: (String) -> Unit,
-    onRecordReading: (propertyId: String, unitId: String) -> Unit
+    onRecordReading: (propertyId: String, unitId: String) -> Unit,
+    onCorrectTenancy: (tenancyId: String) -> Unit = onEditTenancy,
+    onRecordReadingAndBill: (propertyId: String, unitId: String, tenancyId: String) -> Unit = { p, u, _ -> onRecordReading(p, u) }
 ) {
     val tenant = remember(state.tenants, tenantId) {
         state.tenants.firstOrNull { it.tenantId == tenantId }
     }
-    val activeTenancy = remember(state.tenancies, tenantId) {
-        state.tenancies.firstOrNull { it.tenantId == tenantId && it.tenancyStatus == "ACTIVE" }
+    val activeTenancies = remember(state.tenancies, state.units, tenantId) {
+        val unitsMap = state.units.associateBy { it.unitId }
+        state.tenancies
+            .filter { it.tenantId == tenantId && it.tenancyStatus == "ACTIVE" }
+            .sortedBy { unitsMap[it.unitId]?.unitName.orEmpty().lowercase() }
     }
+    val activeTenancy = activeTenancies.firstOrNull()
     val pastTenancies = remember(state.tenancies, tenantId) {
         state.tenancies
             .filter { it.tenantId == tenantId && it.tenancyStatus != "ACTIVE" }
@@ -543,8 +605,8 @@ fun TenantDetailsScreen(
     val tenantPayments = remember(state.payments, tenantId) {
         TenantDetailsFilters.paymentsForTenant(state, tenantId)
     }
-    val tenantReadings = remember(state.meterReadings, targetTenancy) {
-        TenantDetailsFilters.readingsForTenancy(state, targetTenancy)
+    val tenantReadings = remember(state.meterReadings, state.tenancies, tenantId) {
+        TenantDetailsFilters.readingsForTenant(state, tenantId)
     }
     val tenantDocs = remember(state.documents, state.tenancies, tenantId) {
         TenantDetailsFilters.documentsForTenant(state, tenantId)
@@ -583,11 +645,11 @@ fun TenantDetailsScreen(
             pagerState.scrollToPage(0)
         }
     }
-    var tenancyExpanded by rememberSaveable(tenantId) { mutableStateOf(true) }
+    var expandedTenancyId by rememberSaveable(tenantId) { mutableStateOf(activeTenancy?.tenancyId ?: "") }
     var selectedDocCategory by rememberSaveable(tenantId) {
         mutableStateOf(TenantDetailsFilters.defaultDocumentCategory(tenantDocs))
     }
-    var showMoreActionsMenu by remember { mutableStateOf(false) }
+    var activeMoreMenuTenancyId by remember { mutableStateOf<String?>(null) }
     var showTenancyHistoryDialog by remember { mutableStateOf(false) }
     var tenancyToDelete by remember { mutableStateOf<TenancyEntity?>(null) }
     var tenancyToEditMoveOut by remember { mutableStateOf<TenancyEntity?>(null) }
@@ -600,7 +662,7 @@ fun TenantDetailsScreen(
     val context = LocalContext.current
     val appLocale = LocalAppLocale.current
     val haptic = LocalHapticFeedback.current
-    val canRecordReading = activeTenancy != null && targetUnit != null && targetUnit.meterApplicable
+    val canRecordReading = activeTenancy != null && targetUnit != null
 
     fun launchDial() {
         val intent = TenantCommunicationHelper.buildDialIntent(tenant?.mobileNumber)
@@ -665,9 +727,15 @@ fun TenantDetailsScreen(
                     0 -> if (activeTenancy != null) {
                         RbbBottomFormCtaBar {
                             RbbPrimaryButton(
-                                text = stringResource(R.string.generate_bill_title),
+                                text = stringResource(R.string.action_record_reading_and_bill),
                                 icon = Icons.AutoMirrored.Filled.ReceiptLong,
-                                onClick = { onGenerateBill(activeTenancy.propertyId, activeTenancy.tenancyId) },
+                                onClick = {
+                                    onRecordReadingAndBill(
+                                        activeTenancy.propertyId,
+                                        activeTenancy.unitId,
+                                        activeTenancy.tenancyId
+                                    )
+                                },
                                 testTag = "tenant_bills_generate_btn"
                             )
                         }
@@ -685,9 +753,15 @@ fun TenantDetailsScreen(
                     2 -> if (canRecordReading) {
                         RbbBottomFormCtaBar {
                             RbbPrimaryButton(
-                                text = stringResource(R.string.record_reading_title),
+                                text = stringResource(R.string.action_record_reading_and_bill),
                                 icon = Icons.Filled.Bolt,
-                                onClick = { onRecordReading(activeTenancy.propertyId, activeTenancy.unitId) },
+                                onClick = {
+                                    onRecordReadingAndBill(
+                                        activeTenancy.propertyId,
+                                        activeTenancy.unitId,
+                                        activeTenancy.tenancyId
+                                    )
+                                },
                                 testTag = "tenant_electricity_record_btn"
                             )
                         }
@@ -866,55 +940,29 @@ fun TenantDetailsScreen(
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            val typeText = TenantType.fromString(tenant.tenantType).localizedLabel()
-                                            Surface(
-                                                shape = RoundedCornerShape(16.dp),
-                                                color = SurfaceWhite,
-                                                border = BorderStroke(1.dp, BorderSubtle.copy(alpha = 0.7f))
-                                            ) {
-                                                Text(
-                                                    text = typeText,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = NavyPrimary,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            when {
+                                                activeTenancies.isNotEmpty() -> StatusPill(
+                                                    stringResource(R.string.status_active),
+                                                    SoftGreenSurface,
+                                                    StatusGreen
+                                                )
+                                                pastTenancies.isNotEmpty() -> StatusPill(
+                                                    stringResource(R.string.status_moved_out),
+                                                    SoftOrangeSurface,
+                                                    StatusOrange
+                                                )
+                                                else -> StatusPill(
+                                                    stringResource(R.string.status_unassigned),
+                                                    IceBlueSurface,
+                                                    NavyPrimary
                                                 )
                                             }
-                                            if (tenant.memberCount > 0) {
-                                                val membersText = if (tenant.memberCount > 1) {
-                                                    stringResource(R.string.member_count_many, tenant.memberCount)
-                                                } else {
-                                                    stringResource(R.string.member_count_one)
-                                                }
-                                                Surface(
-                                                    shape = RoundedCornerShape(16.dp),
-                                                    color = SurfaceWhite,
-                                                    border = BorderStroke(1.dp, BorderSubtle.copy(alpha = 0.7f))
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                                        verticalAlignment = Alignment.CenterVertically
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Filled.People,
-                                                            contentDescription = null,
-                                                            tint = NavyPrimary,
-                                                            modifier = Modifier.size(13.dp)
-                                                        )
-                                                        Spacer(Modifier.width(4.dp))
-                                                        Text(
-                                                            text = membersText,
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = NavyPrimary,
-                                                            fontWeight = FontWeight.SemiBold
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            when {
-                                                activeTenancy != null -> StatusPill(stringResource(R.string.status_active), SoftGreenSurface, StatusGreen)
-                                                pastTenancies.isNotEmpty() -> StatusPill(stringResource(R.string.status_moved_out), SoftOrangeSurface, StatusOrange)
-                                                else -> StatusPill(stringResource(R.string.status_unassigned), IceBlueSurface, NavyPrimary)
+                                            if (activeTenancies.size > 1) {
+                                                StatusPill(
+                                                    stringResource(R.string.tenant_rooms_count_badge, activeTenancies.size),
+                                                    IceBlueSurface,
+                                                    BrandBlue
+                                                )
                                             }
                                         }
                                     }
@@ -965,13 +1013,35 @@ fun TenantDetailsScreen(
                     }
                 }
 
-            // 2. Property & Unit Collapsible Card + 3x2 Tenancy Info Grid + Financial Summary + Actions
-            Box(
+            // 2. Active Room / Tenancy Cards (Supports One Tenant, Multiple Independent Rooms)
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                    if (activeTenancy != null && unit != null) {
+                if (activeTenancies.isNotEmpty()) {
+                    activeTenancies.forEachIndexed { idx, tcy ->
+                        val tcyUnit = unitsById[tcy.unitId]
+                        val tcyProp = propsById[tcy.propertyId]
+                        val tcyBills = state.bills.filter { it.tenancyId == tcy.tenancyId }
+                        val tcyOutstanding = BillingEngine.computeTenancyOutstandingPaise(tcyBills, state.allocations)
+                        val tcyDeposit = state.deposits.firstOrNull { it.tenancyId == tcy.tenancyId }
+                        val tcyRatePaise = BillingEngine.resolveEffectiveRatePaise(
+                            propertyId = tcy.propertyId,
+                            unitId = tcy.unitId,
+                            asOfDateIso = DateUtils.todayIso(),
+                            rateHistory = state.rateHistory,
+                            unitFallbackRatePaise = tcyUnit?.electricityRatePaise?.takeIf { it > 0L }
+                                ?: tcy.electricityRatePaise,
+                            propertyDefaultRatePaise = tcyProp?.defaultElectricityRatePaise ?: 0L
+                        )
+                        val isCardExpanded = if (activeTenancies.size == 1) {
+                            expandedTenancyId != "__NONE__"
+                        } else {
+                            expandedTenancyId == tcy.tenancyId || (expandedTenancyId.isBlank() && idx == 0)
+                        }
+
                         Surface(
                             shape = RoundedCornerShape(18.dp),
                             color = SurfaceWhite,
@@ -979,17 +1049,22 @@ fun TenantDetailsScreen(
                             border = BorderStroke(1.dp, BorderSubtle.copy(alpha = 0.8f)),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("tenant_active_tenancy_card")
+                                .testTag("tenant_active_tenancy_card_${tcy.tenancyId}")
                         ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
-                                // Property & Unit Header Row with Expand/Collapse Toggle
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .background(SurfaceElevated)
-                                        .clickable { tenancyExpanded = !tenancyExpanded }
+                                        .clickable {
+                                            expandedTenancyId = if (isCardExpanded) {
+                                                if (activeTenancies.size == 1) "__NONE__" else ""
+                                            } else {
+                                                tcy.tenancyId
+                                            }
+                                        }
                                         .padding(horizontal = 14.dp, vertical = 12.dp)
-                                        .testTag("toggle_tenancy_summary_btn"),
+                                        .testTag("toggle_tenancy_summary_btn_${tcy.tenancyId}"),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Box(
@@ -1007,9 +1082,9 @@ fun TenantDetailsScreen(
                                         )
                                     }
                                     Spacer(Modifier.width(10.dp))
-                                     Column(modifier = Modifier.weight(1f)) {
+                                    Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "${unit.unitName} • ${property?.propertyName ?: stringResource(R.string.label_property)}",
+                                            text = "${tcyUnit?.unitName ?: stringResource(R.string.label_unit)} • ${tcyProp?.propertyName ?: stringResource(R.string.label_property)}",
                                             style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
                                             color = NavyPrimary,
                                             fontWeight = FontWeight.Bold,
@@ -1019,31 +1094,30 @@ fun TenantDetailsScreen(
                                         Text(
                                             text = stringResource(
                                                 R.string.tenant_rent_due_summary,
-                                                MoneyFormatter.formatRupees(activeTenancy.monthlyRentPaise),
-                                                MoneyFormatter.formatRupees(outstanding)
+                                                MoneyFormatter.formatRupees(tcy.monthlyRentPaise),
+                                                MoneyFormatter.formatRupees(tcyOutstanding)
                                             ),
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = if (outstanding > 0L) StatusRed else StatusGreen,
+                                            color = if (tcyOutstanding > 0L) StatusRed else StatusGreen,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                     Icon(
-                                        imageVector = if (tenancyExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                        imageVector = if (isCardExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
                                         contentDescription = stringResource(
-                                            if (tenancyExpanded) R.string.cd_collapse_tenancy else R.string.cd_expand_tenancy
+                                            if (isCardExpanded) R.string.cd_collapse_tenancy else R.string.cd_expand_tenancy
                                         ),
                                         tint = NavyPrimary,
                                         modifier = Modifier.size(22.dp)
                                     )
                                 }
 
-                                AnimatedVisibility(visible = tenancyExpanded) {
+                                AnimatedVisibility(visible = isCardExpanded) {
                                     Column(modifier = Modifier.fillMaxWidth()) {
                                         HorizontalDivider(color = DividerLight)
 
-                                        // 3x2 Tenancy Information Grid — Row 1
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -1054,7 +1128,7 @@ fun TenantDetailsScreen(
                                                 icon = Icons.Filled.Apartment,
                                                 iconTint = BrandBlue,
                                                 label = stringResource(R.string.label_property),
-                                                value = property?.propertyName ?: "—",
+                                                value = tcyProp?.propertyName ?: "—",
                                                 modifier = Modifier.weight(1f)
                                             )
                                             TenancyGridVerticalDivider()
@@ -1062,7 +1136,7 @@ fun TenantDetailsScreen(
                                                 icon = Icons.Filled.MeetingRoom,
                                                 iconTint = StatusOrange,
                                                 label = stringResource(R.string.label_room_unit),
-                                                value = unit.unitName,
+                                                value = tcyUnit?.unitName ?: "—",
                                                 modifier = Modifier.weight(1f)
                                             )
                                             TenancyGridVerticalDivider()
@@ -1070,14 +1144,13 @@ fun TenantDetailsScreen(
                                                 icon = Icons.Filled.CalendarMonth,
                                                 iconTint = BrandBlue,
                                                 label = stringResource(R.string.label_move_in_date),
-                                                value = DateUtils.formatDisplayDate(activeTenancy.moveInDate, locale = appLocale),
+                                                value = DateUtils.formatDisplayDate(tcy.moveInDate, locale = appLocale),
                                                 modifier = Modifier.weight(1f)
                                             )
                                         }
 
                                         HorizontalDivider(color = DividerLight)
 
-                                        // 3x2 Tenancy Information Grid — Row 2
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -1088,7 +1161,7 @@ fun TenantDetailsScreen(
                                                 icon = Icons.Filled.CurrencyRupee,
                                                 iconTint = StatusOrange,
                                                 label = stringResource(R.string.label_monthly_rent),
-                                                value = MoneyFormatter.formatRupees(activeTenancy.monthlyRentPaise),
+                                                value = MoneyFormatter.formatRupees(tcy.monthlyRentPaise),
                                                 modifier = Modifier.weight(1f)
                                             )
                                             TenancyGridVerticalDivider()
@@ -1098,7 +1171,7 @@ fun TenantDetailsScreen(
                                                 label = stringResource(R.string.label_electricity_rate),
                                                 value = stringResource(
                                                     R.string.format_rate_per_unit,
-                                                    MoneyFormatter.formatRupees(activeTenancy.electricityRatePaise)
+                                                    MoneyFormatter.formatRupees(tcyRatePaise)
                                                 ),
                                                 modifier = Modifier.weight(1f)
                                             )
@@ -1107,25 +1180,24 @@ fun TenantDetailsScreen(
                                                 icon = Icons.Filled.Speed,
                                                 iconTint = BrandBlue,
                                                 label = stringResource(R.string.label_initial_meter),
-                                                value = stringResource(R.string.format_meter_units, activeTenancy.initialMeterReading),
+                                                value = stringResource(R.string.format_meter_units, tcy.initialMeterReading),
                                                 modifier = Modifier.weight(1f)
                                             )
                                         }
 
                                         HorizontalDivider(color = DividerLight)
 
-                                        // Financial Summary Row (Outstanding + Security Deposit)
-                                        val isDepRefunded = primaryDeposit?.status == "REFUNDED"
+                                        val isDepRefunded = tcyDeposit?.status == "REFUNDED"
                                         val isDepPaid = !isDepRefunded &&
-                                            (activeTenancy.depositStatus == "PAID" || activeTenancy.depositAmountPaise > 0L)
+                                            (tcy.depositStatus == "PAID" || tcy.depositAmountPaise > 0L)
                                         val depositValueText = when {
                                             isDepRefunded -> stringResource(
                                                 R.string.deposit_status_refunded_amount,
-                                                MoneyFormatter.formatRupees(primaryDeposit.depositAmountPaise)
+                                                MoneyFormatter.formatRupees(tcyDeposit.depositAmountPaise)
                                             )
                                             isDepPaid -> stringResource(
                                                 R.string.deposit_status_paid_amount,
-                                                MoneyFormatter.formatRupees(activeTenancy.depositAmountPaise)
+                                                MoneyFormatter.formatRupees(tcy.depositAmountPaise)
                                             )
                                             else -> stringResource(R.string.deposit_status_unpaid)
                                         }
@@ -1148,11 +1220,11 @@ fun TenantDetailsScreen(
                                         ) {
                                             FinancialSummaryBadgeRow(
                                                 icon = Icons.Filled.CurrencyRupee,
-                                                badgeBg = if (outstanding > 0L) SoftRedSurface else SoftGreenSurface,
-                                                badgeTint = if (outstanding > 0L) StatusRed else StatusGreen,
-                                                label = stringResource(R.string.label_outstanding),
-                                                value = MoneyFormatter.formatRupees(outstanding),
-                                                valueColor = if (outstanding > 0L) StatusRed else StatusGreen,
+                                                badgeBg = if (tcyOutstanding > 0L) SoftRedSurface else SoftGreenSurface,
+                                                badgeTint = if (tcyOutstanding > 0L) StatusRed else StatusGreen,
+                                                label = stringResource(R.string.label_room_outstanding),
+                                                value = MoneyFormatter.formatRupees(tcyOutstanding),
+                                                valueColor = if (tcyOutstanding > 0L) StatusRed else StatusGreen,
                                                 modifier = Modifier.weight(1f)
                                             )
                                             Spacer(Modifier.width(8.dp))
@@ -1171,7 +1243,7 @@ fun TenantDetailsScreen(
 
                                 HorizontalDivider(color = DividerLight)
 
-                                // Tenancy Actions Row: Edit Tenancy | Change Unit | More Actions
+                                // Per-room independent actions: Reading & Bill | Edit | More (Correct / Change Unit / Move Out / Delete)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1180,22 +1252,22 @@ fun TenantDetailsScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     CompactActionChip(
-                                        label = stringResource(R.string.title_edit_tenancy),
-                                        icon = Icons.Filled.Edit,
-                                        tint = NavyPrimary,
-                                        onClick = { onEditTenancy(activeTenancy.tenancyId) },
+                                        label = stringResource(R.string.action_reading_and_bill_short),
+                                        icon = Icons.Filled.Bolt,
+                                        tint = BrandBlue,
+                                        onClick = { onRecordReadingAndBill(tcy.propertyId, tcy.unitId, tcy.tenancyId) },
                                         modifier = Modifier
                                             .weight(1f)
-                                            .testTag("edit_active_tenancy_btn")
+                                            .testTag("room_reading_bill_btn_${tcy.tenancyId}")
                                     )
                                     CompactActionChip(
-                                        label = stringResource(R.string.action_change_unit),
+                                        label = stringResource(R.string.action_correct_tenancy_short),
                                         icon = Icons.Filled.SwapHoriz,
-                                        tint = BrandBlue,
-                                        onClick = { onChangeUnit(activeTenancy.tenancyId) },
+                                        tint = NavyPrimary,
+                                        onClick = { onCorrectTenancy(tcy.tenancyId) },
                                         modifier = Modifier
                                             .weight(1f)
-                                            .testTag("change_unit_tenancy_btn")
+                                            .testTag("correct_tenancy_btn_${tcy.tenancyId}")
                                     )
                                     Box {
                                         Surface(
@@ -1205,8 +1277,8 @@ fun TenantDetailsScreen(
                                             modifier = Modifier
                                                 .size(48.dp)
                                                 .clip(CircleShape)
-                                                .clickable { showMoreActionsMenu = true }
-                                                .testTag("tenancy_more_actions_btn")
+                                                .clickable { activeMoreMenuTenancyId = tcy.tenancyId }
+                                                .testTag("tenancy_more_actions_btn_${tcy.tenancyId}")
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
                                                 Icon(
@@ -1218,19 +1290,37 @@ fun TenantDetailsScreen(
                                             }
                                         }
                                         DropdownMenu(
-                                            expanded = showMoreActionsMenu,
-                                            onDismissRequest = { showMoreActionsMenu = false }
+                                            expanded = activeMoreMenuTenancyId == tcy.tenancyId,
+                                            onDismissRequest = { activeMoreMenuTenancyId = null }
                                         ) {
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.title_edit_tenancy)) },
+                                                leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null, tint = NavyPrimary) },
+                                                onClick = {
+                                                    activeMoreMenuTenancyId = null
+                                                    onEditTenancy(tcy.tenancyId)
+                                                },
+                                                modifier = Modifier.testTag("menu_edit_tenancy_${tcy.tenancyId}")
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.action_change_unit)) },
+                                                leadingIcon = { Icon(Icons.Filled.SwapHoriz, contentDescription = null, tint = BrandBlue) },
+                                                onClick = {
+                                                    activeMoreMenuTenancyId = null
+                                                    onChangeUnit(tcy.tenancyId)
+                                                },
+                                                modifier = Modifier.testTag("menu_change_unit_${tcy.tenancyId}")
+                                            )
                                             DropdownMenuItem(
                                                 text = { Text(stringResource(R.string.move_out_title), color = StatusRed, fontWeight = FontWeight.Medium) },
                                                 leadingIcon = {
                                                     Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null, tint = StatusRed)
                                                 },
                                                 onClick = {
-                                                    showMoreActionsMenu = false
-                                                    onMoveOut(activeTenancy.tenancyId)
+                                                    activeMoreMenuTenancyId = null
+                                                    onMoveOut(tcy.tenancyId)
                                                 },
-                                                modifier = Modifier.testTag("menu_move_out_tenant")
+                                                modifier = Modifier.testTag("menu_move_out_tenant_${tcy.tenancyId}")
                                             )
                                             DropdownMenuItem(
                                                 text = { Text(stringResource(R.string.action_delete_tenancy), color = StatusRed) },
@@ -1238,10 +1328,10 @@ fun TenantDetailsScreen(
                                                     Icon(Icons.Filled.Delete, contentDescription = null, tint = StatusRed)
                                                 },
                                                 onClick = {
-                                                    showMoreActionsMenu = false
-                                                    tenancyToDelete = activeTenancy
+                                                    activeMoreMenuTenancyId = null
+                                                    tenancyToDelete = tcy
                                                 },
-                                                modifier = Modifier.testTag("menu_delete_tenancy")
+                                                modifier = Modifier.testTag("menu_delete_tenancy_${tcy.tenancyId}")
                                             )
                                             if (pastTenancies.isNotEmpty()) {
                                                 DropdownMenuItem(
@@ -1250,7 +1340,7 @@ fun TenantDetailsScreen(
                                                         Icon(Icons.Filled.History, contentDescription = null, tint = NavyPrimary)
                                                     },
                                                     onClick = {
-                                                        showMoreActionsMenu = false
+                                                        activeMoreMenuTenancyId = null
                                                         showTenancyHistoryDialog = true
                                                     },
                                                     modifier = Modifier.testTag("menu_tenancy_history")
@@ -1261,7 +1351,16 @@ fun TenantDetailsScreen(
                                 }
                             }
                         }
-                    } else {
+                    }
+
+                    // Always allow assigning another vacant room to this tenant (Part 2: One Tenant, Multiple Rooms)
+                    RbbOutlinedButton(
+                        text = stringResource(R.string.action_assign_another_room),
+                        icon = Icons.Filled.Add,
+                        onClick = onAssignRoom,
+                        testTag = "assign_another_room_btn"
+                    )
+                } else {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = SoftBeige,
@@ -1870,7 +1969,9 @@ fun AddEditTenantScreen(
     state: RentBillBookUiState,
     viewModel: RentBillBookViewModel,
     onBack: () -> Unit,
-    onSaved: (String) -> Unit
+    onSaved: (String) -> Unit,
+    onDeleted: () -> Unit = onBack,
+    onBulkAddTenants: (() -> Unit)? = null
 ) {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -1880,11 +1981,13 @@ fun AddEditTenantScreen(
     }
     var fullName by remember(existing) { mutableStateOf(existing?.fullName ?: "") }
     var mobile by remember(existing) { mutableStateOf(existing?.mobileNumber ?: "") }
-    var tenantType by remember(existing) { mutableStateOf(existing?.tenantType ?: "INDIVIDUAL") }
-    var memberCount by remember(existing) { mutableIntStateOf(existing?.memberCount ?: 1) }
+    val preservedTenantType = existing?.tenantType ?: "INDIVIDUAL"
+    val preservedMemberCount = existing?.memberCount ?: 1
     var notes by remember(existing) { mutableStateOf(existing?.notes ?: "") }
     var photoPath by remember(existing) { mutableStateOf(existing?.profilePhotoPath) }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var deleteImpact by remember { mutableStateOf<EntityDeleteImpact?>(null) }
+    var isDeleting by remember { mutableStateOf(false) }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -1916,8 +2019,8 @@ fun AddEditTenantScreen(
             tenantId = existing?.tenantId,
             fullName = fullName.trim(),
             mobile = mobile.trim(),
-            tenantType = tenantType,
-            memberCount = memberCount,
+            tenantType = preservedTenantType,
+            memberCount = preservedMemberCount,
             photoPath = photoPath,
             notes = notes.trim().ifBlank { null }
         ) { res ->
@@ -1961,6 +2064,64 @@ fun AddEditTenantScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            if (existing == null && onBulkAddTenants != null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = IceBlueSurface,
+                    border = BorderStroke(1.dp, BrandBlue.copy(alpha = 0.28f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("add_tenant_bulk_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(BrandBlue.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Groups,
+                                contentDescription = null,
+                                tint = BrandBlue,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.bulk_add_tenants_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = NavyPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = stringResource(R.string.bulk_add_tenants_banner_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        TextButton(
+                            onClick = onBulkAddTenants,
+                            modifier = Modifier.testTag("open_bulk_add_tenants_from_add_btn")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.action_open),
+                                color = BrandBlue,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
             // Tenant Avatar & Photo Upload Card
             RbbCard {
                 Column(
@@ -2064,55 +2225,6 @@ fun AddEditTenantScreen(
                 )
 
                 Spacer(Modifier.height(14.dp))
-                Text("Tenant Type", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
-                Spacer(Modifier.height(8.dp))
-                RbbFilterChipsRow(
-                    options = TenantType.entries.map { it.name to it.label },
-                    selectedKey = tenantType,
-                    onSelect = { tenantType = it }
-                )
-
-                Spacer(Modifier.height(14.dp))
-                Text("No. of Members", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
-                Spacer(Modifier.height(6.dp))
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = ScreenBackground,
-                    border = BorderStroke(1.dp, BorderSubtle)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        IconButton(
-                            onClick = { if (memberCount > 1) memberCount-- },
-                            modifier = Modifier.testTag("member_minus_btn")
-                        ) {
-                            Icon(Icons.Filled.Remove, contentDescription = "Decrease members", tint = NavyPrimary)
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.People, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = memberCount.toString(),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = TextPrimary,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        IconButton(
-                            onClick = { if (memberCount < 50) memberCount++ },
-                            modifier = Modifier.testTag("member_plus_btn")
-                        ) {
-                            Icon(Icons.Filled.Add, contentDescription = "Increase members", tint = NavyPrimary)
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(14.dp))
                 RbbFormField(
                     label = "Notes (Optional)",
                     value = notes,
@@ -2128,6 +2240,21 @@ fun AddEditTenantScreen(
                     ),
                     singleLine = false,
                     testTag = "tenant_notes_input"
+                )
+            }
+
+            if (existing != null) {
+                RbbOutlinedButton(
+                    text = stringResource(R.string.action_delete_archive_tenant),
+                    icon = Icons.Filled.Delete,
+                    borderColor = StatusRed,
+                    contentColor = StatusRed,
+                    onClick = {
+                        viewModel.getTenantDeleteImpact(existing.tenantId) { impact ->
+                            deleteImpact = impact
+                        }
+                    },
+                    testTag = "delete_archive_tenant_btn"
                 )
             }
 
@@ -2147,6 +2274,29 @@ fun AddEditTenantScreen(
             }
             Spacer(Modifier.height(8.dp))
         }
+    }
+
+    if (deleteImpact != null && existing != null) {
+        EntityDeleteArchiveDialog(
+            entityLabel = existing.fullName,
+            impact = deleteImpact!!,
+            isProcessing = isDeleting,
+            onDismiss = { if (!isDeleting) deleteImpact = null },
+            onConfirm = {
+                isDeleting = true
+                viewModel.deleteOrArchiveTenant(existing.tenantId) { res ->
+                    isDeleting = false
+                    res.onSuccess { msg ->
+                        deleteImpact = null
+                        viewModel.showMessage(msg)
+                        onDeleted()
+                    }.onFailure { err ->
+                        deleteImpact = null
+                        errorText = err.message ?: "Could not delete tenant"
+                    }
+                }
+            }
+        )
     }
 }
 
@@ -2416,12 +2566,16 @@ fun AddEditTenancyScreen(
         val currentId = existingTenancy?.unitId ?: preselectedUnitId
         state.units.filter { it.occupancyStatus == "VACANT" || it.unitId == currentId }
     }
-    val activeTenantIds = remember(state.tenancies) {
-        state.tenancies.filter { it.tenancyStatus == "ACTIVE" }.map { it.tenantId }.toSet()
+    val unitsById = remember(state.units) { state.units.associateBy { it.unitId } }
+    val activeRoomNamesByTenant = remember(state.tenancies, unitsById) {
+        state.tenancies
+            .filter { it.tenancyStatus == "ACTIVE" }
+            .groupBy { it.tenantId }
+            .mapValues { (_, list) -> list.mapNotNull { unitsById[it.unitId]?.unitName } }
     }
-    val availableTenants = remember(state.tenants, activeTenantIds, preselectedTenantId, existingTenancy?.tenantId) {
-        val lockedTenantId = existingTenancy?.tenantId ?: preselectedTenantId
-        state.tenants.filter { it.tenantId !in activeTenantIds || it.tenantId == lockedTenantId }
+    // Part 2: Allow one tenant to hold multiple active tenancies across different vacant rooms
+    val availableTenants = remember(state.tenants) {
+        state.tenants.sortedBy { it.fullName.lowercase() }
     }
 
     var selectedUnitId by remember(existingTenancy?.tenancyId, preselectedUnitId, selectableUnits) {
@@ -2443,6 +2597,7 @@ fun AddEditTenancyScreen(
     }
 
     val selectedUnit = selectableUnits.firstOrNull { it.unitId == selectedUnitId }
+    val selectedProperty = selectedUnit?.let { propsById[it.propertyId] }
     val originalUnit = existingTenancy?.let { t -> state.units.firstOrNull { it.unitId == t.unitId } }
     val selectedTenant = state.tenants.firstOrNull { it.tenantId == selectedTenantId }
     val isUnitChanged = isEditing && selectedUnitId.isNotBlank() && selectedUnitId != existingTenancy.unitId
@@ -2461,16 +2616,12 @@ fun AddEditTenancyScreen(
             }
         )
     }
-    var electricityRateText by remember(existingTenancy?.tenancyId, selectedUnitId) {
-        mutableStateOf(
-            if (isEditing && selectedUnitId == existingTenancy.unitId) {
-                MoneyFormatter.paiseToInputString(existingTenancy.electricityRatePaise)
-            } else {
-                selectedUnit?.let { MoneyFormatter.paiseToInputString(it.electricityRatePaise) }
-                    ?: existingTenancy?.let { MoneyFormatter.paiseToInputString(it.electricityRatePaise) }
-                    ?: "10"
-            }
-        )
+    // Part 11: Inherit electricity rate automatically from the Property
+    val inheritedRatePaise = remember(selectedProperty, selectedUnit, existingTenancy) {
+        selectedProperty?.defaultElectricityRatePaise?.takeIf { it > 0L }
+            ?: selectedUnit?.electricityRatePaise?.takeIf { it > 0L }
+            ?: existingTenancy?.electricityRatePaise
+            ?: 0L
     }
     val existingDeposit = remember(existingTenancy?.tenancyId, state.deposits) {
         existingTenancy?.let { t -> state.deposits.firstOrNull { it.tenancyId == t.tenancyId } }
@@ -2532,15 +2683,11 @@ fun AddEditTenancyScreen(
             return
         }
         val rentPaise = MoneyFormatter.parseRupeesToPaise(monthlyRentText)
-        val ratePaise = MoneyFormatter.parseRupeesToPaise(electricityRateText)
+        val ratePaise = inheritedRatePaise
         val initialMeter = initialMeterText.trim().toLongOrNull()
 
         if (rentPaise == null || rentPaise <= 0L) {
             errorText = "Monthly rent must be greater than zero."
-            return
-        }
-        if (ratePaise == null || ratePaise < 0L) {
-            errorText = "Electricity rate cannot be negative."
             return
         }
         if (initialMeter == null || initialMeter < 0L) {
@@ -2733,8 +2880,10 @@ fun AddEditTenancyScreen(
                         if (!isEditing) {
                             DropdownMenu(expanded = showTenantMenu, onDismissRequest = { showTenantMenu = false }) {
                                 availableTenants.forEach { t ->
+                                    val rooms = activeRoomNamesByTenant[t.tenantId].orEmpty()
+                                    val roomsHint = if (rooms.isNotEmpty()) " • ${rooms.joinToString(", ")}" else ""
                                     DropdownMenuItem(
-                                        text = { Text("${t.fullName} (${t.mobileNumber})") },
+                                        text = { Text("${t.fullName} (${t.mobileNumber})$roomsHint") },
                                         onClick = {
                                             selectedTenantId = t.tenantId
                                             errorText = null
@@ -2814,7 +2963,6 @@ fun AddEditTenancyScreen(
                                         selectedUnitId = u.unitId
                                         if (!isEditing || u.unitId != existingTenancy.unitId) {
                                             monthlyRentText = MoneyFormatter.paiseToInputString(u.monthlyRentPaise)
-                                            electricityRateText = MoneyFormatter.paiseToInputString(u.electricityRatePaise)
                                         }
                                         errorText = null
                                         showUnitMenu = false
@@ -2883,29 +3031,48 @@ fun AddEditTenancyScreen(
                     }
 
                     Spacer(Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        RbbAmountField(
-                            label = "Monthly Rent (₹)",
-                            value = monthlyRentText,
-                            onValueChange = { monthlyRentText = it; errorText = null },
-                            required = true,
-                            prefixText = "₹ ",
-                            imeAction = ImeAction.Next,
-                            keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Next) }),
-                            modifier = Modifier.weight(1f),
-                            testTag = "tenancy_rent_input"
-                        )
-                        RbbAmountField(
-                            label = "Rate (₹/Unit)",
-                            value = electricityRateText,
-                            onValueChange = { electricityRateText = it; errorText = null },
-                            required = true,
-                            prefixText = "₹ ",
-                            imeAction = ImeAction.Next,
-                            keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Next) }),
-                            modifier = Modifier.weight(1f),
-                            testTag = "tenancy_rate_input"
-                        )
+                    RbbAmountField(
+                        label = "Monthly Rent (₹)",
+                        value = monthlyRentText,
+                        onValueChange = { monthlyRentText = it; errorText = null },
+                        required = true,
+                        prefixText = "₹ ",
+                        imeAction = ImeAction.Next,
+                        keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Next) }),
+                        testTag = "tenancy_rent_input"
+                    )
+
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = IceBlueSurface,
+                        border = BorderStroke(1.dp, BorderSubtle),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Filled.Bolt, contentDescription = null, tint = StatusOrange, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.label_property_electricity_rate),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = NavyPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (inheritedRatePaise > 0L) {
+                                        stringResource(R.string.format_inherited_property_rate, MoneyFormatter.formatRupees(inheritedRatePaise))
+                                    } else {
+                                        stringResource(R.string.hint_property_rate_not_set)
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
                     }
 
                     Spacer(Modifier.height(14.dp))

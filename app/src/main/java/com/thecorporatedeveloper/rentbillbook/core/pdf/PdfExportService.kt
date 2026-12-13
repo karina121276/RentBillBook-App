@@ -17,6 +17,7 @@ import androidx.core.content.FileProvider
 import com.thecorporatedeveloper.rentbillbook.R
 import com.thecorporatedeveloper.rentbillbook.core.common.DateUtils
 import com.thecorporatedeveloper.rentbillbook.core.common.MoneyFormatter
+import com.thecorporatedeveloper.rentbillbook.core.common.withLocale
 import com.thecorporatedeveloper.rentbillbook.core.database.BillEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.BillLineItemEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.DepositEntity
@@ -27,6 +28,9 @@ import com.thecorporatedeveloper.rentbillbook.core.database.ReceiptEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.TenancyEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.TenantEntity
 import com.thecorporatedeveloper.rentbillbook.core.database.UnitEntity
+import com.thecorporatedeveloper.rentbillbook.core.paymentqr.OwnerPaymentQrHelper
+import com.thecorporatedeveloper.rentbillbook.core.paymentqr.PaymentQrDisplayMode
+import com.thecorporatedeveloper.rentbillbook.core.paymentqr.ResolvedBillPaymentQr
 import com.thecorporatedeveloper.rentbillbook.domain.model.FinancialReportSummary
 import com.thecorporatedeveloper.rentbillbook.domain.model.MonthlyCollectionReport
 import com.thecorporatedeveloper.rentbillbook.domain.model.YearlyCollectionReport
@@ -186,119 +190,373 @@ class PdfExportService(private val context: Context) {
             allBills = allBills
         )
         val outFile = File(exportsDir(), fileName)
+        val localizedContext = landlord?.preferredLanguage?.takeIf { it.isNotBlank() }?.let { lang ->
+            runCatching { context.withLocale(lang) }.getOrDefault(context)
+        } ?: context
+        val resolvedQr: ResolvedBillPaymentQr? = OwnerPaymentQrHelper.resolveQrForBill(context, landlord)
         val doc = PdfDocument()
         try {
-            val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
-            val page = doc.startPage(pageInfo)
-            val c = page.canvas
+            var pageNumber = 1
+            var page = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, pageNumber).create())
+            var c = page.canvas
 
-        val navyPaint = Paint().apply { color = Color.rgb(20, 47, 110); isAntiAlias = true }
-        val textDark = Paint().apply { color = Color.rgb(15, 30, 66); textSize = 13f; isAntiAlias = true }
-        val textBold = Paint().apply {
-            color = Color.rgb(15, 30, 66); textSize = 14f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); isAntiAlias = true
-        }
-        val textMuted = Paint().apply { color = Color.rgb(90, 103, 130); textSize = 11f; isAntiAlias = true }
-        val greenBg = Paint().apply { color = Color.rgb(233, 251, 240); isAntiAlias = true }
-        val iceBg = Paint().apply { color = Color.rgb(238, 244, 255); isAntiAlias = true }
-        val greenBold = Paint().apply {
-            color = Color.rgb(22, 163, 74); textSize = 18f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); isAntiAlias = true
-        }
+            val navyPaint = Paint().apply { color = Color.rgb(20, 47, 110); isAntiAlias = true }
+            val textDark = Paint().apply { color = Color.rgb(15, 30, 66); textSize = 13f; isAntiAlias = true }
+            val textBold = Paint().apply {
+                color = Color.rgb(15, 30, 66); textSize = 14f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); isAntiAlias = true
+            }
+            val textMuted = Paint().apply { color = Color.rgb(90, 103, 130); textSize = 11f; isAntiAlias = true }
+            val greenBg = Paint().apply { color = Color.rgb(233, 251, 240); isAntiAlias = true }
+            val iceBg = Paint().apply { color = Color.rgb(238, 244, 255); isAntiAlias = true }
+            val greenBold = Paint().apply {
+                color = Color.rgb(22, 163, 74); textSize = 18f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); isAntiAlias = true
+            }
+            val footerText = "Thank you for your timely payment! Generated via RentBillBook."
 
-        // Top Navy Header Band (preserves internal billNumber unchanged)
-        c.drawRect(0f, 0f, 595f, 96f, navyPaint)
-        val brandOffset = drawBrandLogo(c, left = 32f, top = 24f, size = 48f)
-        val whiteTitle = Paint().apply {
-            color = Color.WHITE; textSize = 24f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); isAntiAlias = true
-        }
-        val whiteSub = Paint().apply { color = Color.rgb(220, 232, 255); textSize = 11f; isAntiAlias = true }
-        c.drawText("RentBillBook", 36f + brandOffset, 48f, whiteTitle)
-        c.drawText("Rental Property Management", 36f + brandOffset, 68f, whiteSub)
-        c.drawText("MONTHLY BILL", 430f, 44f, Paint(whiteTitle).apply { textSize = 16f })
-        c.drawText("Bill No: ${bill.billNumber}", 410f, 64f, whiteSub)
-        c.drawText("Date: ${DateUtils.formatDisplayDate(bill.billDate)}", 410f, 80f, whiteSub)
+            fun drawPageFooter(canvas: Canvas) {
+                canvas.drawText(footerText, 140f, 804f, textMuted)
+            }
 
-        // Landlord & Tenant Info Box
-        c.drawRoundRect(36f, 118f, 559f, 238f, 12f, 12f, iceBg)
-        c.drawText("Landlord: ${landlord?.fullName ?: "Property Owner"}", 52f, 144f, textBold)
-        c.drawText("Property: ${property?.propertyName ?: "—"} (${property?.address ?: ""})", 52f, 164f, textMuted)
-        c.drawText("Tenant: ${tenant?.fullName ?: "—"}  |  Mobile: ${tenant?.mobileNumber ?: "—"}", 52f, 190f, textDark)
-        val displayPeriod = if (bill.billingPeriodStart.isNotBlank() && bill.billingPeriodEnd.isNotBlank()) {
-            DateUtils.formatStoredBillPeriodLabel(bill.billingPeriodStart, bill.billingPeriodEnd)
-        } else {
-            DateUtils.formatDisplayDate(bill.billingPeriodStart.ifBlank { bill.billDate })
-        }
-        c.drawText("Unit: ${unit?.unitName ?: "—"}  |  Period: $displayPeriod", 52f, 212f, textDark)
+            fun startContinuationPage(): Canvas {
+                drawPageFooter(c)
+                doc.finishPage(page)
+                pageNumber += 1
+                page = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, pageNumber).create())
+                c = page.canvas
+                c.drawRect(0f, 0f, 595f, 56f, navyPaint)
+                c.drawText(
+                    "RentBillBook — Bill No: ${bill.billNumber}",
+                    36f,
+                    34f,
+                    Paint().apply {
+                        color = Color.WHITE; textSize = 14f
+                        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); isAntiAlias = true
+                    }
+                )
+                c.drawText(
+                    "Page $pageNumber",
+                    510f,
+                    34f,
+                    Paint().apply { color = Color.rgb(220, 232, 255); textSize = 11f; isAntiAlias = true }
+                )
+                return c
+            }
 
-        // Table Header
-        var y = 274f
-        c.drawRect(36f, y - 20f, 559f, y + 10f, iceBg)
-        c.drawText("Particulars", 52f, y, textBold)
-        c.drawText("Amount", 460f, y, textBold)
-        y += 32f
+            // Top Navy Header Band (preserves internal billNumber unchanged)
+            c.drawRect(0f, 0f, 595f, 96f, navyPaint)
+            val brandOffset = drawBrandLogo(c, left = 32f, top = 24f, size = 48f)
+            val whiteTitle = Paint().apply {
+                color = Color.WHITE; textSize = 24f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); isAntiAlias = true
+            }
+            val whiteSub = Paint().apply { color = Color.rgb(220, 232, 255); textSize = 11f; isAntiAlias = true }
+            c.drawText("RentBillBook", 36f + brandOffset, 48f, whiteTitle)
+            c.drawText("Rental Property Management", 36f + brandOffset, 68f, whiteSub)
+            c.drawText("MONTHLY BILL", 430f, 44f, Paint(whiteTitle).apply { textSize = 16f })
+            c.drawText("Bill No: ${bill.billNumber}", 410f, 64f, whiteSub)
+            c.drawText("Date: ${DateUtils.formatDisplayDate(bill.billDate)}", 410f, 80f, whiteSub)
 
-        if (lineItems.isNotEmpty()) {
-            lineItems.forEach { item ->
-                c.drawText(item.description, 52f, y, textDark)
-                c.drawText(MoneyFormatter.formatRupees(item.amountPaise), 460f, y, textDark)
+            // Landlord & Tenant Info Box
+            c.drawRoundRect(36f, 118f, 559f, 238f, 12f, 12f, iceBg)
+            c.drawText("Landlord: ${landlord?.fullName ?: "Property Owner"}", 52f, 144f, textBold)
+            c.drawText("Property: ${property?.propertyName ?: "—"} (${property?.address ?: ""})", 52f, 164f, textMuted)
+            c.drawText("Tenant: ${tenant?.fullName ?: "—"}  |  Mobile: ${tenant?.mobileNumber ?: "—"}", 52f, 190f, textDark)
+            val displayPeriod = if (bill.billingPeriodStart.isNotBlank() && bill.billingPeriodEnd.isNotBlank()) {
+                DateUtils.formatStoredBillPeriodLabel(bill.billingPeriodStart, bill.billingPeriodEnd)
+            } else {
+                DateUtils.formatDisplayDate(bill.billingPeriodStart.ifBlank { bill.billDate })
+            }
+            c.drawText("Unit: ${unit?.unitName ?: "—"}  |  Period: $displayPeriod", 52f, 212f, textDark)
+
+            // Table Header
+            var y = 274f
+            c.drawRect(36f, y - 20f, 559f, y + 10f, iceBg)
+            c.drawText("Particulars", 52f, y, textBold)
+            c.drawText("Amount", 460f, y, textBold)
+            y += 32f
+
+            if (lineItems.isNotEmpty()) {
+                lineItems.forEach { item ->
+                    if (y > 720f) {
+                        startContinuationPage()
+                        y = 92f
+                    }
+                    c.drawText(item.description, 52f, y, textDark)
+                    c.drawText(MoneyFormatter.formatRupees(item.amountPaise), 460f, y, textDark)
+                    y += 26f
+                }
+            } else {
+                c.drawText("Monthly Rent", 52f, y, textDark)
+                c.drawText(MoneyFormatter.formatRupees(bill.rentAmountPaise), 460f, y, textDark)
+                y += 26f
+                c.drawText("Electricity Charge", 52f, y, textDark)
+                c.drawText(MoneyFormatter.formatRupees(bill.electricityAmountPaise), 460f, y, textDark)
+                y += 26f
+                c.drawText("Previous Outstanding", 52f, y, textDark)
+                c.drawText(MoneyFormatter.formatRupees(bill.previousOutstandingPaise), 460f, y, textDark)
                 y += 26f
             }
-        } else {
-            c.drawText("Monthly Rent", 52f, y, textDark)
-            c.drawText(MoneyFormatter.formatRupees(bill.rentAmountPaise), 460f, y, textDark)
+
+            // Keep totals + balance + status together without overlapping footer
+            if (y > 650f) {
+                startContinuationPage()
+                y = 96f
+            }
+
+            // Total Payable highlight
+            y += 12f
+            c.drawRoundRect(36f, y - 24f, 559f, y + 22f, 10f, 10f, greenBg)
+            c.drawText("Total Payable", 52f, y + 5f, Paint(textBold).apply { textSize = 16f })
+            c.drawText(MoneyFormatter.formatRupees(bill.totalPayablePaise), 430f, y + 6f, greenBold)
+
+            y += 52f
+            c.drawText("Amount Paid: ${MoneyFormatter.formatRupees(bill.totalPaidPaise)}", 52f, y, textDark)
+            c.drawText("Remaining Balance: ${MoneyFormatter.formatRupees(bill.remainingAmountPaise)}", 320f, y, textBold)
             y += 26f
-            c.drawText("Electricity Charge", 52f, y, textDark)
-            c.drawText(MoneyFormatter.formatRupees(bill.electricityAmountPaise), 460f, y, textDark)
-            y += 26f
-            c.drawText("Previous Outstanding", 52f, y, textDark)
-            c.drawText(MoneyFormatter.formatRupees(bill.previousOutstandingPaise), 460f, y, textDark)
-            y += 26f
-        }
+            val statusText = when (bill.status) {
+                "PAID" -> "Paid"
+                "PARTIALLY_PAID" -> "Partially Paid"
+                else -> "Not Paid"
+            }
+            c.drawText("Bill Status: $statusText", 52f, y, textBold)
 
-        // Total Payable highlight
-        y += 12f
-        c.drawRoundRect(36f, y - 24f, 559f, y + 22f, 10f, 10f, greenBg)
-        c.drawText("Total Payable", 52f, y + 5f, Paint(textBold).apply { textSize = 16f })
-        c.drawText(MoneyFormatter.formatRupees(bill.totalPayablePaise), 430f, y + 6f, greenBold)
+            // Conditional SCAN & PAY section: rendered ONLY when uploaded QR or valid UPI ID exists
+            if (resolvedQr != null) {
+                val sectionTitle = localizedContext.getString(R.string.pdf_scan_and_pay_title)
+                val defaultInstruction = localizedContext.getString(R.string.payment_qr_default_instructions)
+                val instructionText = resolvedQr.instructions?.takeIf { it.isNotBlank() } ?: defaultInstruction
 
-        y += 52f
-        c.drawText("Amount Paid: ${MoneyFormatter.formatRupees(bill.totalPaidPaise)}", 52f, y, textDark)
-        c.drawText("Remaining Balance: ${MoneyFormatter.formatRupees(bill.remainingAmountPaise)}", 320f, y, textBold)
-        y += 26f
-        val statusText = when (bill.status) {
-            "PAID" -> "Paid"
-            "PARTIALLY_PAID" -> "Partially Paid"
-            else -> "Not Paid"
-        }
-        c.drawText("Bill Status: $statusText", 52f, y, textBold)
+                val instructionPaint = Paint().apply {
+                    color = Color.rgb(72, 85, 112); textSize = 10.5f; isAntiAlias = true
+                }
+                val wrappedInstructionLines = wrapPdfText(instructionText, instructionPaint, maxWidth = 334f, maxLines = 4)
+                val qrBoxSize = 136f
+                val cardHeight = computeScanPayCardHeight(
+                    hasOwnerName = !resolvedQr.ownerName.isNullOrBlank(),
+                    hasUpiId = !resolvedQr.upiId.isNullOrBlank(),
+                    instructionLineCount = wrappedInstructionLines.size,
+                    qrBoxSize = qrBoxSize
+                )
 
-        c.drawText("Thank you for your timely payment! Generated via RentBillBook.", 140f, 790f, textMuted)
+                val topGap = 24f
+                val cardTop = if (shouldBreakPageForScanPay(y + topGap, cardHeight)) {
+                    startContinuationPage()
+                    84f
+                } else {
+                    y + topGap
+                }
 
-        doc.finishPage(page)
-        FileOutputStream(outFile).use { doc.writeTo(it) }
-        return outFile
+                drawScanAndPaySection(
+                    canvas = c,
+                    top = cardTop,
+                    cardHeight = cardHeight,
+                    qrBoxSize = qrBoxSize,
+                    resolvedQr = resolvedQr,
+                    sectionTitle = sectionTitle,
+                    ownerLabel = resolvedQr.ownerName?.let {
+                        localizedContext.getString(R.string.pdf_scan_and_pay_owner, it)
+                    },
+                    upiLabel = resolvedQr.upiId?.let {
+                        localizedContext.getString(R.string.pdf_scan_and_pay_upi, it)
+                    },
+                    instructionLines = wrappedInstructionLines,
+                    instructionPaint = instructionPaint
+                )
+            }
+
+            drawPageFooter(c)
+            doc.finishPage(page)
+            FileOutputStream(outFile).use { doc.writeTo(it) }
+            return outFile
         } catch (e: RuntimeException) {
             if (e is IllegalStateException) {
-                writeFallbackTextPdf(
-                    outFile = outFile,
-                    lines = listOf(
-                        "RentBillBook - Monthly Bill",
-                        "Bill No: ${bill.billNumber}",
-                        "Landlord: ${landlord?.fullName ?: "Property Owner"}",
-                        "Property: ${property?.propertyName ?: "—"}",
-                        "Unit: ${unit?.unitName ?: "—"}",
-                        "Tenant: ${tenant?.fullName ?: "—"}",
-                        "Total Payable: ${MoneyFormatter.formatRupees(bill.totalPayablePaise)}",
-                        "Paid: ${MoneyFormatter.formatRupees(bill.totalPaidPaise)} | Remaining: ${MoneyFormatter.formatRupees(bill.remainingAmountPaise)}"
-                    )
+                val fallbackPeriod = if (bill.billingPeriodStart.isNotBlank() && bill.billingPeriodEnd.isNotBlank()) {
+                    DateUtils.formatStoredBillPeriodLabel(bill.billingPeriodStart, bill.billingPeriodEnd)
+                } else {
+                    DateUtils.formatDisplayDate(bill.billingPeriodStart.ifBlank { bill.billDate })
+                }
+                val fallbackLines = mutableListOf(
+                    "RentBillBook - Monthly Bill",
+                    "Bill No: ${bill.billNumber}",
+                    "Period: $fallbackPeriod",
+                    "Landlord: ${landlord?.fullName ?: "Property Owner"}",
+                    "Property: ${property?.propertyName ?: "—"}",
+                    "Unit: ${unit?.unitName ?: "—"}",
+                    "Tenant: ${tenant?.fullName ?: "—"}",
+                    "Total Payable: ${MoneyFormatter.formatRupees(bill.totalPayablePaise)}",
+                    "Paid: ${MoneyFormatter.formatRupees(bill.totalPaidPaise)} | Remaining: ${MoneyFormatter.formatRupees(bill.remainingAmountPaise)}"
                 )
+                if (resolvedQr != null) {
+                    fallbackLines += localizedContext.getString(R.string.pdf_scan_and_pay_title)
+                    resolvedQr.ownerName?.let {
+                        fallbackLines += localizedContext.getString(R.string.pdf_scan_and_pay_owner, it)
+                    }
+                    resolvedQr.upiId?.let {
+                        fallbackLines += localizedContext.getString(R.string.pdf_scan_and_pay_upi, it)
+                    }
+                    fallbackLines += resolvedQr.instructions?.takeIf { it.isNotBlank() }
+                        ?: localizedContext.getString(R.string.payment_qr_default_instructions)
+                }
+                writeFallbackTextPdf(outFile = outFile, lines = fallbackLines)
                 return outFile
             }
             throw e
         } finally {
+            resolvedQr?.bitmap?.takeIf { !it.isRecycled }?.recycle()
             runCatching { doc.close() }
+        }
+    }
+
+    private fun wrapPdfText(
+        text: String,
+        paint: Paint,
+        maxWidth: Float,
+        maxLines: Int = 4
+    ): List<String> {
+        val cleaned = text.trim().replace(Regex("\\s+"), " ")
+        if (cleaned.isEmpty()) return emptyList()
+        val words = cleaned.split(" ")
+        val lines = mutableListOf<String>()
+        var current = StringBuilder()
+        for (word in words) {
+            val candidate = if (current.isEmpty()) word else "$current $word"
+            if (paint.measureText(candidate) <= maxWidth || current.isEmpty()) {
+                current = StringBuilder(candidate)
+            } else {
+                lines += current.toString()
+                if (lines.size >= maxLines) break
+                current = StringBuilder(word)
+            }
+        }
+        if (current.isNotEmpty() && lines.size < maxLines) {
+            lines += current.toString()
+        }
+        return lines
+    }
+
+    private fun drawScanAndPaySection(
+        canvas: Canvas,
+        top: Float,
+        cardHeight: Float,
+        qrBoxSize: Float,
+        resolvedQr: ResolvedBillPaymentQr,
+        sectionTitle: String,
+        ownerLabel: String?,
+        upiLabel: String?,
+        instructionLines: List<String>,
+        instructionPaint: Paint
+    ) {
+        val cardLeft = 36f
+        val cardRight = 559f
+        val cardBottom = top + cardHeight
+
+        val cardBgPaint = Paint().apply {
+            color = Color.rgb(244, 248, 255)
+            isAntiAlias = true
+        }
+        val cardBorderPaint = Paint().apply {
+            color = Color.rgb(196, 214, 242)
+            style = Paint.Style.STROKE
+            strokeWidth = 1.25f
+            isAntiAlias = true
+        }
+        canvas.drawRoundRect(cardLeft, top, cardRight, cardBottom, 12f, 12f, cardBgPaint)
+        canvas.drawRoundRect(cardLeft, top, cardRight, cardBottom, 12f, 12f, cardBorderPaint)
+
+        // Left: Crisp white QR box with generous quiet-zone padding and exact aspect-ratio preservation
+        val qrBoxLeft = cardLeft + 16f
+        val qrBoxTop = top + (cardHeight - qrBoxSize) / 2f
+        val qrBoxRight = qrBoxLeft + qrBoxSize
+        val qrBoxBottom = qrBoxTop + qrBoxSize
+        canvas.drawRoundRect(
+            qrBoxLeft,
+            qrBoxTop,
+            qrBoxRight,
+            qrBoxBottom,
+            8f,
+            8f,
+            Paint().apply { color = Color.WHITE; isAntiAlias = true }
+        )
+        canvas.drawRoundRect(
+            qrBoxLeft,
+            qrBoxTop,
+            qrBoxRight,
+            qrBoxBottom,
+            8f,
+            8f,
+            Paint().apply {
+                color = Color.rgb(212, 224, 244)
+                style = Paint.Style.STROKE
+                strokeWidth = 1f
+                isAntiAlias = true
+            }
+        )
+
+        val quietZonePad = 8f
+        val innerSize = qrBoxSize - quietZonePad * 2f
+        val drawRect = OwnerPaymentQrHelper.computeAspectPreservingRect(
+            srcWidth = resolvedQr.bitmap.width,
+            srcHeight = resolvedQr.bitmap.height,
+            boxLeft = qrBoxLeft + quietZonePad,
+            boxTop = qrBoxTop + quietZonePad,
+            boxWidth = innerSize,
+            boxHeight = innerSize
+        )
+        val bitmapPaint = Paint().apply {
+            isAntiAlias = resolvedQr.mode == PaymentQrDisplayMode.UPLOADED_QR
+            isFilterBitmap = resolvedQr.mode == PaymentQrDisplayMode.UPLOADED_QR
+        }
+        canvas.drawBitmap(resolvedQr.bitmap, null, drawRect, bitmapPaint)
+
+        // Right: SCAN & PAY header, Owner Name, UPI ID, and wrapped payment instructions
+        val textLeft = qrBoxRight + 18f
+        var textY = top + 30f
+
+        val headingPaint = Paint().apply {
+            color = Color.rgb(20, 47, 110)
+            textSize = 14.5f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            isAntiAlias = true
+        }
+        val ownerPaint = Paint().apply {
+            color = Color.rgb(15, 30, 66)
+            textSize = 12.5f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            isAntiAlias = true
+        }
+        val upiPaint = Paint().apply {
+            color = Color.rgb(29, 108, 224)
+            textSize = 12.5f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            isAntiAlias = true
+        }
+
+        canvas.drawText(sectionTitle, textLeft, textY, headingPaint)
+        textY += 10f
+        canvas.drawLine(
+            textLeft,
+            textY,
+            cardRight - 16f,
+            textY,
+            Paint().apply { color = Color.rgb(214, 226, 246); strokeWidth = 1f; isAntiAlias = true }
+        )
+        textY += 20f
+
+        if (!ownerLabel.isNullOrBlank()) {
+            canvas.drawText(ownerLabel, textLeft, textY, ownerPaint)
+            textY += 20f
+        }
+        if (!upiLabel.isNullOrBlank()) {
+            canvas.drawText(upiLabel, textLeft, textY, upiPaint)
+            textY += 20f
+        }
+
+        textY += 4f
+        instructionLines.forEach { line ->
+            canvas.drawText(line, textLeft, textY, instructionPaint)
+            textY += 15f
         }
     }
 
@@ -313,7 +571,8 @@ class PdfExportService(private val context: Context) {
         allPayments: List<PaymentEntity> = emptyList(),
         allBills: List<BillEntity> = emptyList(),
         allUnits: List<UnitEntity> = emptyList(),
-        allProperties: List<PropertyEntity> = emptyList()
+        allProperties: List<PropertyEntity> = emptyList(),
+        autoSyncEnabled: Boolean = true
     ): File {
         val seqInitial = computeReceiptSequenceForBill(
             payment = payment,
@@ -351,7 +610,7 @@ class PdfExportService(private val context: Context) {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); isAntiAlias = true
         }
         val textMuted = Paint().apply { color = Color.rgb(90, 103, 130); textSize = 11f; isAntiAlias = true }
-        val isPendingSync = payment.syncStatus != "SYNCED" || receipt.status == "PROVISIONAL"
+        val isPendingSync = autoSyncEnabled && (payment.syncStatus != "SYNCED" || receipt.status == "PROVISIONAL")
 
         c.drawRect(0f, 0f, 595f, 96f, navyPaint)
         val receiptLogoOffset = drawBrandLogo(c, left = 32f, top = 24f, size = 48f)
@@ -1234,9 +1493,32 @@ class PdfExportService(private val context: Context) {
         private val ISO_DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
 
         /**
-         * Formats the ending month and year of a bill's billing period into a safe filename segment (`Mon-YYYY`),
-         * e.g., billing period 1 September – 1 October 2026 -> `Oct-2026`.
-         * Always uses the bill's billingPeriodStart/billingPeriodEnd (never PDF creation date).
+         * Formats an ISO date ("YYYY-MM-DD") for custom-period PDF filenames:
+         * - `includeYear = false`: `"3Sep"`, `"1Jan"`, `"31Mar"`
+         * - `includeYear = true`: `"3Dec-2026"`, `"31Mar-2027"`
+         */
+        internal fun formatCustomDateForFileName(isoDate: String, includeYear: Boolean): String {
+            val clean = isoDate.trim().take(10)
+            if (!ISO_DATE_REGEX.matches(clean)) return sanitizeFileNameSegment(clean, "Date")
+            return try {
+                val inFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }
+                val outFmt = SimpleDateFormat(if (includeYear) "dMMM-yyyy" else "dMMM", Locale.ENGLISH)
+                val parsed = inFmt.parse(clean)
+                if (parsed != null) outFmt.format(parsed) else sanitizeFileNameSegment(clean, "Date")
+            } catch (_: Exception) {
+                sanitizeFileNameSegment(clean, "Date")
+            }
+        }
+
+        /**
+         * Formats a bill's billing period into a safe filename segment:
+         * - Regular monthly bills (e.g. `2026-09-01`..`2026-09-30` or `2026-11-01`..`2026-11-30`):
+         *   ending month `Mon-YYYY`, e.g. `Oct-2026`, `Dec-2026`.
+         * - Custom-period or multi-month bills:
+         *   - Same year (`2026-09-03`..`2026-12-03`) -> `3Sep-to-3Dec-2026`
+         *   - Same year (`2027-01-01`..`2027-03-31`) -> `1Jan-to-31Mar-2027`
+         *   - Cross year (`2026-11-03`..`2027-02-03`) -> `3Nov-2026-to-3Feb-2027`
+         * Always uses the bill's saved `billingPeriodStart`/`billingPeriodEnd` (never payment or PDF creation date).
          */
         fun formatBillingPeriodForFileName(
             bill: BillEntity?,
@@ -1244,14 +1526,19 @@ class PdfExportService(private val context: Context) {
         ): String {
             val rawStart = bill?.billingPeriodStart?.trim()?.take(10).orEmpty()
             val rawEnd = bill?.billingPeriodEnd?.trim()?.take(10).orEmpty()
-            if (ISO_DATE_REGEX.matches(rawStart)) {
-                val expectedAnniv = DateUtils.anniversaryDate(rawStart, 1)
-                val endAnniversary = when {
-                    !ISO_DATE_REGEX.matches(rawEnd) -> expectedAnniv
-                    rawEnd == expectedAnniv -> rawEnd
-                    else -> DateUtils.addDays(rawEnd, 1)
+            if (ISO_DATE_REGEX.matches(rawStart) && ISO_DATE_REGEX.matches(rawEnd) && rawEnd >= rawStart) {
+                if (DateUtils.isRegularMonthlyPeriod(rawStart, rawEnd)) {
+                    val expectedAnniv = DateUtils.anniversaryDate(rawStart, 1)
+                    val endAnniversary = if (rawEnd == expectedAnniv) rawEnd else DateUtils.addDays(rawEnd, 1)
+                    return formatBillingMonthForFileName(endAnniversary)
                 }
-                return formatBillingMonthForFileName(endAnniversary)
+                val sameYear = rawStart.take(4) == rawEnd.take(4)
+                val startSeg = formatCustomDateForFileName(rawStart, includeYear = !sameYear)
+                val endSeg = formatCustomDateForFileName(rawEnd, includeYear = true)
+                return "${startSeg}-to-${endSeg}"
+            }
+            if (ISO_DATE_REGEX.matches(rawStart)) {
+                return formatBillingMonthForFileName(DateUtils.anniversaryDate(rawStart, 1))
             }
             if (ISO_DATE_REGEX.matches(rawEnd)) {
                 return formatBillingMonthForFileName(rawEnd)
@@ -1409,5 +1696,24 @@ class PdfExportService(private val context: Context) {
             val tagSeg = sanitizeFileNameSegment(report.fileTag, "Summary")
             return "RentBillBook_Report_${typeSeg}_${tagSeg}.pdf"
         }
+
+        internal fun computeScanPayCardHeight(
+            hasOwnerName: Boolean,
+            hasUpiId: Boolean,
+            instructionLineCount: Int,
+            qrBoxSize: Float = 136f
+        ): Float {
+            var textHeight = 30f + 10f + 20f
+            if (hasOwnerName) textHeight += 20f
+            if (hasUpiId) textHeight += 20f
+            textHeight += 4f + instructionLineCount.coerceAtLeast(1) * 15f + 16f
+            return maxOf(qrBoxSize + 32f, textHeight)
+        }
+
+        internal fun shouldBreakPageForScanPay(
+            cardTopY: Float,
+            cardHeight: Float,
+            pageFooterLimitY: Float = 772f
+        ): Boolean = (cardTopY + cardHeight) > pageFooterLimitY
     }
 }

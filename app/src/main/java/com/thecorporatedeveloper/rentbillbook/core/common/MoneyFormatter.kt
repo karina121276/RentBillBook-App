@@ -103,12 +103,16 @@ object MoneyFormatter {
         return whole * 100L + frac
     }
 
+    fun formatPaise(paise: Long): String = formatRupees(paise)
+
     fun paiseToInputString(paise: Long): String {
         val safe = maxOf(0L, paise)
         val rupees = safe / 100
         val rem = safe % 100
         return if (rem == 0L) rupees.toString() else "$rupees.${rem.toString().padStart(2, '0')}"
     }
+
+    fun paiseToEditableRupees(paise: Long): String = paiseToInputString(paise)
 }
 
 object DateUtils {
@@ -379,17 +383,105 @@ object DateUtils {
         }
     }
 
+    private val isoDatePattern = Regex("^\\d{4}-\\d{2}-\\d{2}$")
+
     /**
-     * Given stored [billingPeriodStart] and [billingPeriodEnd] (which is endAnniversary - 1 day),
-     * returns the display label "15 Jul – 15 Aug 2026".
+     * Returns true when [billingPeriodStart]..[billingPeriodEnd] represents a single regular
+     * monthly billing cycle (either stored inclusive as `anniversary - 1 day`, e.g. `2026-09-01`..`2026-09-30`
+     * or `2026-09-03`..`2026-10-02`, or exact 1-month anniversary `2026-09-03`..`2026-10-03`).
+     * Multi-month or custom-range periods (e.g. `2026-09-03`..`2026-12-03`, `2027-01-01`..`2027-03-31`)
+     * return false.
+     */
+    fun isRegularMonthlyPeriod(
+        billingPeriodStart: String?,
+        billingPeriodEnd: String?
+    ): Boolean {
+        val start = billingPeriodStart?.trim()?.take(10).orEmpty()
+        val end = billingPeriodEnd?.trim()?.take(10).orEmpty()
+        if (!isoDatePattern.matches(start) || !isoDatePattern.matches(end) || end < start) {
+            return false
+        }
+        val expectedAnniv = anniversaryDate(start, 1)
+        val expectedStoredEnd = addDays(expectedAnniv, -1)
+        return end == expectedStoredEnd || end == expectedAnniv
+    }
+
+    /**
+     * Formats an exact full-date range where BOTH start and end dates are displayed verbatim
+     * with year (e.g. `"3 Sep 2026 – 3 Dec 2026"`, `"1 Jan 2027 – 31 Mar 2027"`).
+     */
+    fun formatFullDateRangeLabel(
+        startIso: String,
+        endIso: String,
+        locale: Locale = AppLocaleState.currentDateLocale
+    ): String {
+        return try {
+            val inFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }
+            val fullFmt = SimpleDateFormat("d MMM yyyy", locale)
+            val startDate = inFmt.parse(startIso.take(10))
+            val endDate = inFmt.parse(endIso.take(10))
+            if (startDate != null && endDate != null) {
+                "${fullFmt.format(startDate)} – ${fullFmt.format(endDate)}".normalizeAsciiDigits()
+            } else {
+                "$startIso – $endIso"
+            }
+        } catch (_: Exception) {
+            "$startIso – $endIso"
+        }
+    }
+
+    /**
+     * Given stored [billingPeriodStart] and [billingPeriodEnd]:
+     * - For regular monthly anniversary cycles stored as `endAnniversary - 1 day`
+     *   (e.g. `2026-07-15`..`2026-08-14`), displays `"15 Jul – 15 Aug 2026"`.
+     * - For custom-period or multi-month bills (e.g. `2026-09-03`..`2026-12-03`),
+     *   displays the exact stored start and end dates: `"3 Sep 2026 – 3 Dec 2026"`.
      */
     fun formatStoredBillPeriodLabel(
         billingPeriodStart: String,
         billingPeriodEnd: String,
         locale: Locale = AppLocaleState.currentDateLocale
     ): String {
-        val endAnniversary = addDays(billingPeriodEnd, 1)
-        return formatBillingPeriodLabel(billingPeriodStart, endAnniversary, locale)
+        val cleanStart = billingPeriodStart.trim().take(10)
+        val cleanEnd = billingPeriodEnd.trim().take(10)
+        if (!isoDatePattern.matches(cleanStart) || !isoDatePattern.matches(cleanEnd)) {
+            val fallback = cleanStart.ifBlank { cleanEnd }
+            return if (fallback.length >= 7) formatMonthLabel(fallback.take(7), locale) else "—"
+        }
+        if (isRegularMonthlyPeriod(cleanStart, cleanEnd)) {
+            val expectedAnniv = anniversaryDate(cleanStart, 1)
+            val endAnniversary = if (cleanEnd == expectedAnniv) cleanEnd else addDays(cleanEnd, 1)
+            return formatBillingPeriodLabel(cleanStart, endAnniversary, locale)
+        }
+        return formatFullDateRangeLabel(cleanStart, cleanEnd, locale)
+    }
+
+    /**
+     * Compact yet accurate period label for bill/reading list rows and summaries:
+     * - Custom-period or multi-month records (e.g. `2026-09-03`..`2026-12-03`) ALWAYS show
+     *   the complete start and end dates (`"3 Sep 2026 – 3 Dec 2026"`).
+     * - Single calendar-month bills (e.g. `2026-12-01`..`2026-12-31`) retain the concise
+     *   month label (`"Dec 2026"`).
+     * - Regular mid-month anniversary bills (e.g. `2026-09-03`..`2026-10-02`) show the full
+     *   anniversary range (`"3 Sep – 3 Oct 2026"`).
+     * - Legacy records lacking period bounds fall back to [fallbackDateIso].
+     */
+    fun formatBillPeriodSummaryLabel(
+        billingPeriodStart: String?,
+        billingPeriodEnd: String?,
+        fallbackDateIso: String? = null,
+        locale: Locale = AppLocaleState.currentDateLocale
+    ): String {
+        val cleanStart = billingPeriodStart?.trim()?.take(10).orEmpty()
+        val cleanEnd = billingPeriodEnd?.trim()?.take(10).orEmpty()
+        if (isoDatePattern.matches(cleanStart) && isoDatePattern.matches(cleanEnd) && cleanEnd >= cleanStart) {
+            if (isRegularMonthlyPeriod(cleanStart, cleanEnd) && cleanStart.take(7) == cleanEnd.take(7)) {
+                return formatMonthLabel(cleanStart.take(7), locale)
+            }
+            return formatStoredBillPeriodLabel(cleanStart, cleanEnd, locale)
+        }
+        val fallback = cleanStart.ifBlank { fallbackDateIso?.trim().orEmpty() }
+        return if (fallback.length >= 7) formatMonthLabel(fallback.take(7), locale) else "—"
     }
 
     /**

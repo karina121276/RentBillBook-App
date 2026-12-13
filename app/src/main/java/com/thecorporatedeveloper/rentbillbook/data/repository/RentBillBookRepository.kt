@@ -42,8 +42,16 @@ import com.thecorporatedeveloper.rentbillbook.core.firebase.FirestoreSyncService
 import com.thecorporatedeveloper.rentbillbook.core.reminder.MonthlyReminderScheduler
 import com.thecorporatedeveloper.rentbillbook.core.reminder.ReminderEngine
 import com.thecorporatedeveloper.rentbillbook.core.security.PinSecurityManager
+import androidx.room.withTransaction
 import com.thecorporatedeveloper.rentbillbook.core.sync.SyncWorker
+import com.thecorporatedeveloper.rentbillbook.domain.model.BillDeleteCheckResult
 import com.thecorporatedeveloper.rentbillbook.domain.model.BulkGenerationSummary
+import com.thecorporatedeveloper.rentbillbook.domain.model.BulkUnitCreationResult
+import com.thecorporatedeveloper.rentbillbook.domain.model.BulkUnitPreviewRow
+import com.thecorporatedeveloper.rentbillbook.domain.model.EntityDeleteImpact
+import com.thecorporatedeveloper.rentbillbook.domain.model.LinkedPaymentWarning
+import com.thecorporatedeveloper.rentbillbook.domain.model.MonthlySplitReadingEntry
+import com.thecorporatedeveloper.rentbillbook.domain.model.TenancyImpactSummary
 import com.thecorporatedeveloper.rentbillbook.domain.usecase.BillingEngine
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -168,6 +176,10 @@ class RentBillBookRepository(
         triggerWorker: Boolean = true
     ) {
         val now = System.currentTimeMillis()
+        if (opType == "DELETE") {
+            // Remove any prior unsynced CREATE/UPDATE operations for this entity before queuing DELETE
+            db.documentNotificationSyncDao().deleteSyncItemsForEntity(landlordId, entityType, entityId)
+        }
         db.documentNotificationSyncDao().enqueueSync(
             SyncQueueEntity(
                 operationId = uuid("sync"),
@@ -181,7 +193,7 @@ class RentBillBookRepository(
                 syncStatus = "PENDING_SYNC"
             )
         )
-        if (triggerWorker) {
+        if (triggerWorker && securityManager.isAutoSyncEnabled()) {
             SyncWorker.enqueueNow(context, landlordId)
         }
     }
@@ -390,7 +402,11 @@ class RentBillBookRepository(
                 triggerWorker = false
             )
         }
-        SyncWorker.schedulePeriodic(context, landlordId)
+        if (securityManager.isAutoSyncEnabled()) {
+            SyncWorker.schedulePeriodic(context, landlordId)
+        } else {
+            SyncWorker.cancelAllScheduledSync(context)
+        }
         reconcileAndProcessReminders(landlordId, emitDueNotifications = false)
         return Result.success(profile)
     }
@@ -435,6 +451,106 @@ class RentBillBookRepository(
             }
         )
         return Result.success(Unit)
+    }
+
+    /**
+     * Persists owner UPI and QR payment details locally in Room + app-private storage (never Firebase Storage)
+     * and enqueues metadata-only Firestore sync (respecting the Auto Sync ON/OFF preference).
+     *
+     * Payment safety: strictly configures bill display settings and never alters bills or payments.
+     */
+    suspend fun updateOwnerPaymentSettings(
+        landlordId: String,
+        ownerName: String?,
+        upiId: String?,
+        paymentInstructions: String?,
+        newQrSourceUriOrPath: String? = null,
+        removeQrImage: Boolean = false
+    ): Result<LandlordEntity> {
+        val existing = db.landlordDao().getLandlord(landlordId)
+            ?: return Result.failure(IllegalStateException("Profile not found."))
+
+        val cleanOwnerName = ownerName?.trim()?.take(com.thecorporatedeveloper.rentbillbook.core.paymentqr.OwnerPaymentQrHelper.MAX_OWNER_NAME_LENGTH)?.ifBlank { null }
+        val cleanUpiId = upiId?.trim()?.ifBlank { null }
+        val upiValidation = com.thecorporatedeveloper.rentbillbook.core.paymentqr.OwnerPaymentQrHelper.validateUpiId(cleanUpiId)
+        if (upiValidation != com.thecorporatedeveloper.rentbillbook.core.paymentqr.UpiIdValidationError.NONE) {
+            return Result.failure(
+                IllegalArgumentException(
+                    if (upiValidation == com.thecorporatedeveloper.rentbillbook.core.paymentqr.UpiIdValidationError.TOO_LONG) {
+                        "UPI ID is too long."
+                    } else {
+                        "Please enter a valid UPI ID (e.g. name@bank)."
+                    }
+                )
+            )
+        }
+        val cleanInstructions = paymentInstructions?.trim()
+            ?.take(com.thecorporatedeveloper.rentbillbook.core.paymentqr.OwnerPaymentQrHelper.MAX_INSTRUCTIONS_LENGTH)
+            ?.ifBlank { null }
+
+        var resolvedQrPath = existing.paymentQrImagePath
+        var resolvedQrFileName = existing.paymentQrFileName
+        var resolvedQrMimeType = existing.paymentQrMimeType
+        var resolvedQrFileSize = existing.paymentQrFileSize
+        var resolvedQrSha256 = existing.paymentQrSha256
+
+        when {
+            removeQrImage -> {
+                AttachmentStorageManager.deleteOwnerPaymentQrFiles(
+                    context = context,
+                    landlordId = landlordId,
+                    explicitPath = existing.paymentQrImagePath
+                )
+                resolvedQrPath = null
+                resolvedQrFileName = null
+                resolvedQrMimeType = null
+                resolvedQrFileSize = null
+                resolvedQrSha256 = null
+            }
+            !newQrSourceUriOrPath.isNullOrBlank() -> {
+                val persisted = AttachmentStorageManager.persistOwnerPaymentQrFromSource(
+                    context = context,
+                    landlordId = landlordId,
+                    sourceUriOrPath = newQrSourceUriOrPath
+                ).getOrElse { err ->
+                    return Result.failure(err)
+                }
+                resolvedQrPath = persisted.file.absolutePath
+                resolvedQrFileName = persisted.fileName
+                resolvedQrMimeType = persisted.mimeType
+                resolvedQrFileSize = persisted.fileSizeBytes
+                resolvedQrSha256 = persisted.sha256
+            }
+        }
+
+        val updated = existing.copy(
+            paymentOwnerName = cleanOwnerName,
+            paymentUpiId = cleanUpiId,
+            paymentInstructions = cleanInstructions,
+            paymentQrImagePath = resolvedQrPath,
+            paymentQrFileName = resolvedQrFileName,
+            paymentQrMimeType = resolvedQrMimeType,
+            paymentQrFileSize = resolvedQrFileSize,
+            paymentQrSha256 = resolvedQrSha256,
+            updatedAt = System.currentTimeMillis()
+        )
+        db.landlordDao().upsert(updated)
+        enqueue(
+            landlordId = landlordId,
+            entityType = "LANDLORD",
+            entityId = landlordId,
+            opType = "UPDATE",
+            payload = JSONObject().apply {
+                put("paymentOwnerName", updated.paymentOwnerName ?: JSONObject.NULL)
+                put("paymentUpiId", updated.paymentUpiId ?: JSONObject.NULL)
+                put("paymentInstructions", updated.paymentInstructions ?: JSONObject.NULL)
+                put("paymentQrFileName", updated.paymentQrFileName ?: JSONObject.NULL)
+                put("paymentQrMimeType", updated.paymentQrMimeType ?: JSONObject.NULL)
+                put("paymentQrFileSize", updated.paymentQrFileSize ?: JSONObject.NULL)
+                put("paymentQrSha256", updated.paymentQrSha256 ?: JSONObject.NULL)
+            }
+        )
+        return Result.success(updated)
     }
 
     suspend fun revokeDevice(landlordId: String, deviceId: String): Result<Unit> {
@@ -935,14 +1051,18 @@ class RentBillBookRepository(
         propertyId: String?,
         name: String,
         address: String,
-        propertyType: String,
+        propertyType: String = "Residential Building",
         totalUnits: Int = 0,
         floorCount: Int? = null,
         photoPath: String?,
-        notes: String?
+        notes: String?,
+        defaultElectricityRatePaise: Long = 0L,
+        rateEffectiveFrom: String = DateUtils.todayIso()
     ): Result<PropertyEntity> {
         if (name.isBlank()) return Result.failure(IllegalArgumentException("Property name is required."))
         if (address.isBlank()) return Result.failure(IllegalArgumentException("Location / address is required."))
+        if (defaultElectricityRatePaise < 0L) return Result.failure(IllegalArgumentException("Electricity rate cannot be negative."))
+        val cleanEffectiveFrom = rateEffectiveFrom.trim().takeIf { isValidIsoDate(it) } ?: DateUtils.todayIso()
         val now = System.currentTimeMillis()
         val isNew = propertyId.isNullOrBlank()
         val id = propertyId ?: uuid("prop")
@@ -955,14 +1075,21 @@ class RentBillBookRepository(
         val resolvedPhoto = photoPath?.trim()?.ifBlank { null }?.let { raw ->
             AttachmentStorageManager.persistEntityPhotoFromSource(context, "property", id, raw)?.absolutePath ?: raw
         }
+        val isRateEffectiveImmediately = cleanEffectiveFrom <= DateUtils.todayIso()
+        val storedDefaultRatePaise = if (!isNew && existing != null && !isRateEffectiveImmediately) {
+            existing.defaultElectricityRatePaise
+        } else {
+            defaultElectricityRatePaise
+        }
         val entity = PropertyEntity(
             propertyId = id,
             landlordId = landlordId,
             propertyName = name.trim(),
             address = address.trim(),
-            propertyType = propertyType.ifBlank { "Residential Building" },
+            propertyType = existing?.propertyType ?: propertyType.ifBlank { "Residential Building" },
             totalUnits = actualUnitsCount,
             floorCount = floorCount ?: existing?.floorCount,
+            defaultElectricityRatePaise = storedDefaultRatePaise,
             photoPath = resolvedPhoto,
             notes = notes?.trim()?.ifBlank { null },
             createdAt = existing?.createdAt ?: now,
@@ -980,13 +1107,116 @@ class RentBillBookRepository(
                 put("address", entity.address)
                 put("propertyType", entity.propertyType)
                 put("totalUnits", entity.totalUnits)
+                put("defaultElectricityRatePaise", entity.defaultElectricityRatePaise)
                 if (entity.floorCount != null) put("floorCount", entity.floorCount)
                 if (entity.photoPath != null) put("photoPath", entity.photoPath)
                 if (entity.notes != null) put("notes", entity.notes)
                 put("active", entity.isActive)
             }
         )
+        // Record effective-dated property-level electricity rate (never retroactively alters past bills/readings)
+        val rateChanged = (isNew && defaultElectricityRatePaise > 0L) ||
+            (existing != null && existing.defaultElectricityRatePaise != defaultElectricityRatePaise)
+        if (rateChanged) {
+            val rateHistoryEntry = RateHistoryEntity(
+                rateId = uuid("rate"),
+                landlordId = landlordId,
+                propertyId = id,
+                unitId = null,
+                rateType = "PROPERTY_DEFAULT",
+                amountPaise = defaultElectricityRatePaise,
+                effectiveFrom = cleanEffectiveFrom,
+                createdAt = now
+            )
+            db.electricityDao().upsertRate(rateHistoryEntry)
+            enqueue(
+                landlordId,
+                "RATE_HISTORY",
+                rateHistoryEntry.rateId,
+                "CREATE",
+                JSONObject().apply {
+                    put("propertyId", id)
+                    put("rateType", "PROPERTY_DEFAULT")
+                    put("amountPaise", defaultElectricityRatePaise)
+                    put("effectiveFrom", cleanEffectiveFrom)
+                }
+            )
+            if (isRateEffectiveImmediately) {
+                syncPropertyRateToUnitsAndActiveTenancies(
+                    landlordId = landlordId,
+                    propertyId = id,
+                    newRatePaise = defaultElectricityRatePaise,
+                    now = now
+                )
+            }
+        }
+        logAudit(
+            landlordId,
+            "PROPERTY",
+            id,
+            if (isNew) "CREATE" else "UPDATE",
+            previousValues = existing?.let { "{\"name\":\"${it.propertyName}\",\"defaultElectricityRatePaise\":${it.defaultElectricityRatePaise}}" },
+            newValues = "{\"name\":\"${entity.propertyName}\",\"defaultElectricityRatePaise\":${entity.defaultElectricityRatePaise}}"
+        )
         return Result.success(entity)
+    }
+
+    /**
+     * Propagates an immediately effective property-level electricity rate to all units and ACTIVE
+     * tenancies belonging to [propertyId]. Historical readings, bills, line items, and MOVED_OUT
+     * tenancies are NEVER modified.
+     */
+    private suspend fun syncPropertyRateToUnitsAndActiveTenancies(
+        landlordId: String,
+        propertyId: String,
+        newRatePaise: Long,
+        now: Long
+    ) {
+        val units = db.propertyUnitDao().getAllUnits(landlordId)
+            .filter { it.propertyId == propertyId }
+        units.forEach { unit ->
+            if (unit.electricityRatePaise != newRatePaise) {
+                val updatedUnit = unit.copy(electricityRatePaise = newRatePaise, updatedAt = now)
+                db.propertyUnitDao().upsertUnit(updatedUnit)
+                enqueue(
+                    landlordId,
+                    "UNIT",
+                    updatedUnit.unitId,
+                    "UPDATE",
+                    JSONObject().apply {
+                        put("propertyId", updatedUnit.propertyId)
+                        put("unitName", updatedUnit.unitName)
+                        put("unitType", updatedUnit.unitType)
+                        put("monthlyRentPaise", updatedUnit.monthlyRentPaise)
+                        put("electricityRatePaise", updatedUnit.electricityRatePaise)
+                        put("meterApplicable", updatedUnit.meterApplicable)
+                        put("occupancyStatus", updatedUnit.occupancyStatus)
+                    }
+                )
+            }
+        }
+        val activeTenancies = db.tenantTenancyDao().getTenancies(landlordId)
+            .filter { it.propertyId == propertyId && it.tenancyStatus == "ACTIVE" }
+        activeTenancies.forEach { tenancy ->
+            if (tenancy.electricityRatePaise != newRatePaise) {
+                val updatedTenancy = tenancy.copy(electricityRatePaise = newRatePaise, updatedAt = now)
+                db.tenantTenancyDao().upsertTenancy(updatedTenancy)
+                enqueue(
+                    landlordId,
+                    "TENANCY",
+                    updatedTenancy.tenancyId,
+                    "UPDATE",
+                    JSONObject().apply {
+                        put("propertyId", updatedTenancy.propertyId)
+                        put("unitId", updatedTenancy.unitId)
+                        put("tenantId", updatedTenancy.tenantId)
+                        put("monthlyRentPaise", updatedTenancy.monthlyRentPaise)
+                        put("electricityRatePaise", updatedTenancy.electricityRatePaise)
+                        put("tenancyStatus", updatedTenancy.tenancyStatus)
+                    }
+                )
+            }
+        }
     }
 
     suspend fun saveUnit(
@@ -995,32 +1225,39 @@ class RentBillBookRepository(
         propertyId: String,
         unitName: String,
         unitType: String,
-        floor: String?,
+        floor: String? = null,
         monthlyRentPaise: Long,
-        electricityRatePaise: Long,
-        meterApplicable: Boolean,
-        meterNumber: String?,
-        notes: String?
+        electricityRatePaise: Long = -1L,
+        meterApplicable: Boolean = true,
+        meterNumber: String? = null,
+        notes: String? = null
     ): Result<UnitEntity> {
         if (unitName.isBlank()) return Result.failure(IllegalArgumentException("Unit name/number is required."))
         if (monthlyRentPaise < 0L) return Result.failure(IllegalArgumentException("Monthly rent cannot be negative."))
+        val property = db.propertyUnitDao().getProperty(landlordId, propertyId)
         val now = System.currentTimeMillis()
         val isNew = unitId.isNullOrBlank()
         val id = unitId ?: uuid("unit")
         val existing = if (!isNew) db.propertyUnitDao().getUnit(landlordId, id) else null
+        val inheritedRate = if (electricityRatePaise >= 0L) {
+            electricityRatePaise
+        } else {
+            property?.defaultElectricityRatePaise ?: existing?.electricityRatePaise ?: 0L
+        }
         val entity = UnitEntity(
             unitId = id,
             landlordId = landlordId,
             propertyId = propertyId,
             unitName = unitName.trim(),
             unitType = unitType,
-            floor = floor?.trim()?.ifBlank { null },
+            floor = floor?.trim()?.ifBlank { null } ?: existing?.floor,
             monthlyRentPaise = monthlyRentPaise,
-            electricityRatePaise = electricityRatePaise,
-            meterApplicable = meterApplicable,
-            meterNumber = meterNumber?.trim()?.ifBlank { null },
+            electricityRatePaise = inheritedRate,
+            meterApplicable = existing?.meterApplicable ?: meterApplicable,
+            meterNumber = meterNumber?.trim()?.ifBlank { null } ?: existing?.meterNumber,
             occupancyStatus = existing?.occupancyStatus ?: "VACANT",
             notes = notes?.trim()?.ifBlank { null },
+            isActive = existing?.isActive ?: true,
             createdAt = existing?.createdAt ?: now,
             updatedAt = now
         )
@@ -1041,9 +1278,18 @@ class RentBillBookRepository(
                 if (entity.meterNumber != null) put("meterNumber", entity.meterNumber)
                 put("occupancyStatus", entity.occupancyStatus)
                 if (entity.notes != null) put("notes", entity.notes)
+                put("active", entity.isActive)
             }
         )
-        if (meterApplicable && !entity.meterNumber.isNullOrBlank()) {
+        // Keep Property totalUnits accurate immediately
+        if (property != null) {
+            val newCount = db.propertyUnitDao().getAllUnits(landlordId).count { it.propertyId == propertyId }
+            if (newCount != property.totalUnits) {
+                db.propertyUnitDao().upsertProperty(property.copy(totalUnits = newCount, updatedAt = now))
+                enqueue(landlordId, "PROPERTY", propertyId, "UPDATE", JSONObject().apply { put("totalUnits", newCount) })
+            }
+        }
+        if (entity.meterApplicable && !entity.meterNumber.isNullOrBlank() && isNew) {
             val meter = MeterEntity(
                 meterId = uuid("mtr"),
                 landlordId = landlordId,
@@ -1066,6 +1312,539 @@ class RentBillBookRepository(
             )
         }
         return Result.success(entity)
+    }
+
+    /**
+     * Transactional bulk creation of rooms/shops/flats/offices under a property.
+     * Skips any duplicate unit names (never overwrites existing units), inherits the property's
+     * default electricity rate, starts every new unit as VACANT, and updates Property.totalUnits.
+     */
+    suspend fun bulkCreateUnits(
+        landlordId: String,
+        propertyId: String,
+        items: List<BulkUnitPreviewRow>,
+        notes: String? = null
+    ): Result<BulkUnitCreationResult> {
+        val property = db.propertyUnitDao().getProperty(landlordId, propertyId)
+            ?: return Result.failure(IllegalArgumentException("Selected property not found."))
+        if (items.isEmpty()) {
+            return Result.failure(IllegalArgumentException("No units to create."))
+        }
+        val cleanNotes = notes?.trim()?.ifBlank { null }
+        val now = System.currentTimeMillis()
+        val created = mutableListOf<UnitEntity>()
+        val skipped = mutableListOf<String>()
+
+        db.withTransaction {
+            val existingNames = db.propertyUnitDao().getAllUnits(landlordId)
+                .filter { it.propertyId == propertyId }
+                .map { it.unitName.trim().lowercase() }
+                .toHashSet()
+
+            for (row in items) {
+                val trimmedName = row.unitName.trim()
+                if (trimmedName.isBlank()) continue
+                val key = trimmedName.lowercase()
+                if (row.isDuplicate || !existingNames.add(key)) {
+                    skipped.add(trimmedName)
+                    continue
+                }
+                val unit = UnitEntity(
+                    unitId = uuid("unit"),
+                    landlordId = landlordId,
+                    propertyId = propertyId,
+                    unitName = trimmedName,
+                    unitType = row.unitType.ifBlank { "ROOM" },
+                    floor = null,
+                    monthlyRentPaise = maxOf(0L, row.monthlyRentPaise),
+                    electricityRatePaise = property.defaultElectricityRatePaise,
+                    meterApplicable = true,
+                    meterNumber = null,
+                    occupancyStatus = "VACANT",
+                    notes = cleanNotes,
+                    isActive = true,
+                    createdAt = now,
+                    updatedAt = now
+                )
+                created.add(unit)
+            }
+            if (created.isNotEmpty()) {
+                db.propertyUnitDao().upsertUnits(created)
+                val updatedCount = db.propertyUnitDao().getAllUnits(landlordId).count { it.propertyId == propertyId }
+                db.propertyUnitDao().upsertProperty(property.copy(totalUnits = updatedCount, updatedAt = now))
+            }
+        }
+
+        if (created.isEmpty()) {
+            return Result.failure(
+                IllegalStateException("All generated unit names already exist in ${property.propertyName}.")
+            )
+        }
+
+        created.forEach { entity ->
+            enqueue(
+                landlordId = landlordId,
+                entityType = "UNIT",
+                entityId = entity.unitId,
+                opType = "CREATE",
+                payload = JSONObject().apply {
+                    put("propertyId", entity.propertyId)
+                    put("unitName", entity.unitName)
+                    put("unitType", entity.unitType)
+                    put("monthlyRentPaise", entity.monthlyRentPaise)
+                    put("electricityRatePaise", entity.electricityRatePaise)
+                    put("meterApplicable", entity.meterApplicable)
+                    put("occupancyStatus", entity.occupancyStatus)
+                    if (entity.notes != null) put("notes", entity.notes)
+                    put("active", entity.isActive)
+                },
+                triggerWorker = false
+            )
+        }
+        val latestCount = db.propertyUnitDao().getAllUnits(landlordId).count { it.propertyId == propertyId }
+        enqueue(
+            landlordId = landlordId,
+            entityType = "PROPERTY",
+            entityId = propertyId,
+            opType = "UPDATE",
+            payload = JSONObject().apply { put("totalUnits", latestCount) }
+        )
+        logAudit(
+            landlordId,
+            "PROPERTY",
+            propertyId,
+            "BULK_CREATE_UNITS",
+            newValues = "{\"createdCount\":${created.size},\"skippedDuplicates\":${skipped.size}}"
+        )
+        return Result.success(BulkUnitCreationResult(createdUnits = created, skippedDuplicates = skipped))
+    }
+
+    suspend fun getPropertyDeleteImpact(landlordId: String, propertyId: String): EntityDeleteImpact {
+        val prop = db.propertyUnitDao().getProperty(landlordId, propertyId)
+        val units = db.propertyUnitDao().getAllUnitsIncludingArchived(landlordId).filter { it.propertyId == propertyId }
+        val unitIds = units.map { it.unitId }.toSet()
+        val tenancies = db.tenantTenancyDao().getTenancies(landlordId)
+            .filter { it.propertyId == propertyId || it.unitId in unitIds }
+        val tenancyIds = tenancies.map { it.tenancyId }.toSet()
+        val activeTenancies = tenancies.count { it.tenancyStatus == "ACTIVE" }
+        val bills = db.billingPaymentDao().getBills(landlordId)
+            .filter { it.propertyId == propertyId || it.unitId in unitIds || it.tenancyId in tenancyIds }
+        val billIds = bills.map { it.billId }.toSet()
+        val allocations = db.billingPaymentDao().getAllocations(landlordId)
+            .filter { it.originalBillId in billIds }
+        val allocPaymentIds = allocations.map { it.paymentId }.toSet()
+        val payments = db.billingPaymentDao().getPayments(landlordId)
+            .filter { it.unitId in unitIds || it.billId in billIds || it.paymentId in allocPaymentIds }
+        val paymentIds = payments.map { it.paymentId }.toSet()
+        val readings = db.electricityDao().getMeterReadings(landlordId)
+            .filter { it.propertyId == propertyId || it.unitId in unitIds || it.tenancyId in tenancyIds }
+        val deposits = db.tenantTenancyDao().getDeposits(landlordId)
+            .filter { it.unitId in unitIds || it.tenancyId in tenancyIds }
+        val documents = db.documentNotificationSyncDao().getDocuments(landlordId)
+            .filter {
+                it.propertyId == propertyId || it.unitId in unitIds ||
+                    it.tenancyId in tenancyIds || it.billId in billIds || it.paymentId in paymentIds
+            }
+        return EntityDeleteImpact(
+            entityName = prop?.propertyName ?: "Property",
+            activeTenanciesCount = activeTenancies,
+            totalTenanciesCount = tenancies.size,
+            unitCount = units.size,
+            billCount = bills.size,
+            paymentCount = payments.size,
+            allocationCount = allocations.size,
+            readingCount = readings.size,
+            depositCount = deposits.size,
+            documentCount = documents.size,
+            canPermanentlyDelete = true,
+            canArchive = false,
+            blockReason = null
+        )
+    }
+
+    suspend fun deleteOrArchiveProperty(landlordId: String, propertyId: String): Result<String> {
+        val prop = db.propertyUnitDao().getProperty(landlordId, propertyId)
+            ?: return Result.failure(IllegalArgumentException("Property not found."))
+        val autoSync = securityManager.isAutoSyncEnabled()
+
+        val units = db.propertyUnitDao().getAllUnitsIncludingArchived(landlordId).filter { it.propertyId == propertyId }
+        val unitIds = units.map { it.unitId }.toSet()
+        val meters = db.propertyUnitDao().getMeters(landlordId).filter { it.unitId in unitIds }
+        val rates = db.electricityDao().getRateHistory(landlordId).filter { it.propertyId == propertyId || it.unitId in unitIds }
+        val tenancies = db.tenantTenancyDao().getTenancies(landlordId)
+            .filter { it.propertyId == propertyId || it.unitId in unitIds }
+        val tenancyIds = tenancies.map { it.tenancyId }.toSet()
+        val deposits = db.tenantTenancyDao().getDeposits(landlordId)
+            .filter { it.unitId in unitIds || it.tenancyId in tenancyIds }
+        val reminders = db.reminderDao().getReminders(landlordId)
+            .filter { it.propertyId == propertyId || it.unitId in unitIds || it.tenancyId in tenancyIds }
+        val bills = db.billingPaymentDao().getBills(landlordId)
+            .filter { it.propertyId == propertyId || it.unitId in unitIds || it.tenancyId in tenancyIds }
+        val billIds = bills.map { it.billId }.toSet()
+        val lineItems = bills.flatMap { db.billingPaymentDao().getLineItemsForBill(landlordId, it.billId) }
+        val allAllocs = db.billingPaymentDao().getAllocations(landlordId)
+        val allocsToDelete = allAllocs.filter { it.originalBillId in billIds }
+        val allocPaymentIds = allocsToDelete.map { it.paymentId }.toSet()
+        val payments = db.billingPaymentDao().getPayments(landlordId)
+            .filter { it.unitId in unitIds || it.billId in billIds || it.paymentId in allocPaymentIds }
+        val paymentIds = payments.map { it.paymentId }.toSet()
+        val extraAllocsForPayments = allAllocs.filter { it.paymentId in paymentIds && it.originalBillId !in billIds }
+        val allDeletedAllocs = (allocsToDelete + extraAllocsForPayments).distinctBy { it.allocationId }
+        val receipts = db.billingPaymentDao().getReceipts(landlordId)
+            .filter { it.paymentId in paymentIds || it.billId in billIds }
+        val readings = db.electricityDao().getMeterReadings(landlordId)
+            .filter { it.propertyId == propertyId || it.unitId in unitIds || it.tenancyId in tenancyIds }
+        val documents = db.documentNotificationSyncDao().getDocuments(landlordId)
+            .filter {
+                it.propertyId == propertyId || it.unitId in unitIds ||
+                    it.tenancyId in tenancyIds || it.billId in billIds || it.paymentId in paymentIds
+            }
+        val notifications = db.documentNotificationSyncDao().getNotifications(landlordId)
+            .filter {
+                it.propertyId == propertyId || it.unitId in unitIds ||
+                    it.tenancyId in tenancyIds || it.billId in billIds || it.paymentId in paymentIds ||
+                    it.relatedEntityId == propertyId || it.relatedEntityId in unitIds ||
+                    it.relatedEntityId in tenancyIds || it.relatedEntityId in billIds ||
+                    it.relatedEntityId in paymentIds
+            }
+
+        db.withTransaction {
+            allDeletedAllocs.forEach { db.billingPaymentDao().deleteAllocationsForPayment(landlordId, it.paymentId) }
+            billIds.forEach { db.billingPaymentDao().deleteAllocationsForBill(landlordId, it) }
+            receipts.forEach { db.billingPaymentDao().deleteReceipt(landlordId, it.receiptId) }
+            payments.forEach { db.billingPaymentDao().deletePayment(landlordId, it.paymentId) }
+            bills.forEach {
+                db.billingPaymentDao().deleteLineItemsForBill(landlordId, it.billId)
+                db.billingPaymentDao().deleteBill(landlordId, it.billId)
+            }
+            readings.forEach { db.electricityDao().deleteReading(landlordId, it.readingId) }
+            deposits.forEach { db.tenantTenancyDao().deleteDeposit(landlordId, it.depositId) }
+            reminders.forEach { db.reminderDao().deleteReminder(landlordId, it.reminderId) }
+            documents.forEach { db.documentNotificationSyncDao().deleteDocument(landlordId, it.documentId) }
+            notifications.forEach { db.documentNotificationSyncDao().deleteNotification(landlordId, it.notificationId) }
+            tenancies.forEach { db.tenantTenancyDao().deleteTenancy(landlordId, it.tenancyId) }
+            meters.forEach { db.propertyUnitDao().deleteMeter(landlordId, it.meterId) }
+            rates.forEach { db.electricityDao().deleteRateHistory(landlordId, it.rateId) }
+            units.forEach { db.propertyUnitDao().deleteUnit(landlordId, it.unitId) }
+            db.propertyUnitDao().deleteProperty(landlordId, propertyId)
+        }
+
+        payments.forEach { NotificationHelper.cancelPaymentNotification(context, it.paymentId) }
+        reminders.forEach { NotificationHelper.cancelReminderNotification(context, it.tenancyId, it.cycleKey) }
+
+        allDeletedAllocs.forEach { enqueue(landlordId, "PAYMENT_ALLOCATION", it.allocationId, "DELETE", JSONObject(), triggerWorker = false) }
+        receipts.forEach { enqueue(landlordId, "RECEIPT", it.receiptId, "DELETE", JSONObject(), triggerWorker = false) }
+        payments.forEach { enqueue(landlordId, "PAYMENT", it.paymentId, "DELETE", JSONObject(), triggerWorker = false) }
+        lineItems.forEach { enqueue(landlordId, "BILL_LINE_ITEM", it.lineItemId, "DELETE", JSONObject(), triggerWorker = false) }
+        bills.forEach { enqueue(landlordId, "BILL", it.billId, "DELETE", JSONObject(), triggerWorker = false) }
+        readings.forEach { enqueue(landlordId, "METER_READING", it.readingId, "DELETE", JSONObject(), triggerWorker = false) }
+        deposits.forEach { enqueue(landlordId, "DEPOSIT", it.depositId, "DELETE", JSONObject(), triggerWorker = false) }
+        reminders.forEach { enqueue(landlordId, "TENANCY_REMINDER", it.reminderId, "DELETE", JSONObject(), triggerWorker = false) }
+        documents.forEach { enqueue(landlordId, "DOCUMENT", it.documentId, "DELETE", JSONObject(), triggerWorker = false) }
+        notifications.forEach { enqueue(landlordId, "NOTIFICATION", it.notificationId, "DELETE", JSONObject(), triggerWorker = false) }
+        tenancies.forEach { enqueue(landlordId, "TENANCY", it.tenancyId, "DELETE", JSONObject(), triggerWorker = false) }
+        meters.forEach { enqueue(landlordId, "METER", it.meterId, "DELETE", JSONObject(), triggerWorker = false) }
+        rates.forEach { enqueue(landlordId, "RATE_HISTORY", it.rateId, "DELETE", JSONObject(), triggerWorker = false) }
+        units.forEach { enqueue(landlordId, "UNIT", it.unitId, "DELETE", JSONObject(), triggerWorker = false) }
+        enqueue(landlordId, "PROPERTY", propertyId, "DELETE", JSONObject(), triggerWorker = autoSync)
+
+        logAudit(
+            landlordId,
+            "PROPERTY",
+            propertyId,
+            "DELETE",
+            previousValues = "{\"propertyName\":\"${prop.propertyName}\",\"units\":${units.size},\"tenancies\":${tenancies.size},\"bills\":${bills.size},\"payments\":${payments.size}}"
+        )
+        reconcileAndProcessReminders(landlordId, emitDueNotifications = false)
+        return Result.success("${prop.propertyName} and all linked records deleted.")
+    }
+
+    suspend fun getUnitDeleteImpact(landlordId: String, unitId: String): EntityDeleteImpact {
+        val unit = db.propertyUnitDao().getUnit(landlordId, unitId)
+        val tenancies = db.tenantTenancyDao().getTenancies(landlordId).filter { it.unitId == unitId }
+        val tenancyIds = tenancies.map { it.tenancyId }.toSet()
+        val activeTenancies = tenancies.count { it.tenancyStatus == "ACTIVE" }
+        val bills = db.billingPaymentDao().getBills(landlordId)
+            .filter { it.unitId == unitId || it.tenancyId in tenancyIds }
+        val billIds = bills.map { it.billId }.toSet()
+        val allocations = db.billingPaymentDao().getAllocations(landlordId)
+            .filter { it.originalBillId in billIds }
+        val allocPaymentIds = allocations.map { it.paymentId }.toSet()
+        val payments = db.billingPaymentDao().getPayments(landlordId)
+            .filter { it.unitId == unitId || it.billId in billIds || it.paymentId in allocPaymentIds }
+        val paymentIds = payments.map { it.paymentId }.toSet()
+        val readings = db.electricityDao().getMeterReadings(landlordId)
+            .filter { it.unitId == unitId || it.tenancyId in tenancyIds }
+        val deposits = db.tenantTenancyDao().getDeposits(landlordId)
+            .filter { it.unitId == unitId || it.tenancyId in tenancyIds }
+        val documents = db.documentNotificationSyncDao().getDocuments(landlordId)
+            .filter {
+                it.unitId == unitId || it.tenancyId in tenancyIds ||
+                    it.billId in billIds || it.paymentId in paymentIds
+            }
+        return EntityDeleteImpact(
+            entityName = unit?.unitName ?: "Room",
+            activeTenanciesCount = activeTenancies,
+            totalTenanciesCount = tenancies.size,
+            billCount = bills.size,
+            paymentCount = payments.size,
+            allocationCount = allocations.size,
+            readingCount = readings.size,
+            depositCount = deposits.size,
+            documentCount = documents.size,
+            canPermanentlyDelete = true,
+            canArchive = false,
+            blockReason = null
+        )
+    }
+
+    suspend fun deleteOrArchiveUnit(landlordId: String, unitId: String): Result<String> {
+        val unit = db.propertyUnitDao().getUnit(landlordId, unitId)
+            ?: return Result.failure(IllegalArgumentException("Room/Unit not found."))
+        val autoSync = securityManager.isAutoSyncEnabled()
+        val now = System.currentTimeMillis()
+
+        val meters = db.propertyUnitDao().getMeters(landlordId).filter { it.unitId == unitId }
+        val unitRates = db.electricityDao().getRateHistory(landlordId).filter { it.unitId == unitId }
+        val tenancies = db.tenantTenancyDao().getTenancies(landlordId).filter { it.unitId == unitId }
+        val tenancyIds = tenancies.map { it.tenancyId }.toSet()
+        val deposits = db.tenantTenancyDao().getDeposits(landlordId)
+            .filter { it.unitId == unitId || it.tenancyId in tenancyIds }
+        val reminders = db.reminderDao().getReminders(landlordId)
+            .filter { it.unitId == unitId || it.tenancyId in tenancyIds }
+        val bills = db.billingPaymentDao().getBills(landlordId)
+            .filter { it.unitId == unitId || it.tenancyId in tenancyIds }
+        val billIds = bills.map { it.billId }.toSet()
+        val lineItems = bills.flatMap { db.billingPaymentDao().getLineItemsForBill(landlordId, it.billId) }
+        val allAllocs = db.billingPaymentDao().getAllocations(landlordId)
+        val allocsToDelete = allAllocs.filter { it.originalBillId in billIds }
+        val allocPaymentIds = allocsToDelete.map { it.paymentId }.toSet()
+        val payments = db.billingPaymentDao().getPayments(landlordId)
+            .filter { it.unitId == unitId || it.billId in billIds || it.paymentId in allocPaymentIds }
+        val paymentIds = payments.map { it.paymentId }.toSet()
+        val extraAllocsForPayments = allAllocs.filter { it.paymentId in paymentIds && it.originalBillId !in billIds }
+        val allDeletedAllocs = (allocsToDelete + extraAllocsForPayments).distinctBy { it.allocationId }
+        val receipts = db.billingPaymentDao().getReceipts(landlordId)
+            .filter { it.paymentId in paymentIds || it.billId in billIds }
+        val readings = db.electricityDao().getMeterReadings(landlordId)
+            .filter { it.unitId == unitId || it.tenancyId in tenancyIds }
+        val documents = db.documentNotificationSyncDao().getDocuments(landlordId)
+            .filter {
+                it.unitId == unitId || it.tenancyId in tenancyIds ||
+                    it.billId in billIds || it.paymentId in paymentIds
+            }
+        val notifications = db.documentNotificationSyncDao().getNotifications(landlordId)
+            .filter {
+                it.unitId == unitId || it.tenancyId in tenancyIds ||
+                    it.billId in billIds || it.paymentId in paymentIds ||
+                    it.relatedEntityId == unitId || it.relatedEntityId in tenancyIds ||
+                    it.relatedEntityId in billIds || it.relatedEntityId in paymentIds
+            }
+
+        var updatedProp: PropertyEntity? = null
+        db.withTransaction {
+            allDeletedAllocs.forEach { db.billingPaymentDao().deleteAllocationsForPayment(landlordId, it.paymentId) }
+            billIds.forEach { db.billingPaymentDao().deleteAllocationsForBill(landlordId, it) }
+            receipts.forEach { db.billingPaymentDao().deleteReceipt(landlordId, it.receiptId) }
+            payments.forEach { db.billingPaymentDao().deletePayment(landlordId, it.paymentId) }
+            bills.forEach {
+                db.billingPaymentDao().deleteLineItemsForBill(landlordId, it.billId)
+                db.billingPaymentDao().deleteBill(landlordId, it.billId)
+            }
+            readings.forEach { db.electricityDao().deleteReading(landlordId, it.readingId) }
+            deposits.forEach { db.tenantTenancyDao().deleteDeposit(landlordId, it.depositId) }
+            reminders.forEach { db.reminderDao().deleteReminder(landlordId, it.reminderId) }
+            documents.forEach { db.documentNotificationSyncDao().deleteDocument(landlordId, it.documentId) }
+            notifications.forEach { db.documentNotificationSyncDao().deleteNotification(landlordId, it.notificationId) }
+            tenancies.forEach { db.tenantTenancyDao().deleteTenancy(landlordId, it.tenancyId) }
+            meters.forEach { db.propertyUnitDao().deleteMeter(landlordId, it.meterId) }
+            unitRates.forEach { db.electricityDao().deleteRateHistory(landlordId, it.rateId) }
+            db.propertyUnitDao().deleteUnit(landlordId, unitId)
+
+            val property = db.propertyUnitDao().getProperty(landlordId, unit.propertyId)
+            if (property != null) {
+                val newCount = db.propertyUnitDao().getAllUnits(landlordId).count { it.propertyId == property.propertyId }
+                val propCopy = property.copy(totalUnits = newCount, updatedAt = now)
+                updatedProp = propCopy
+                db.propertyUnitDao().upsertProperty(propCopy)
+            }
+        }
+
+        payments.forEach { NotificationHelper.cancelPaymentNotification(context, it.paymentId) }
+        reminders.forEach { NotificationHelper.cancelReminderNotification(context, it.tenancyId, it.cycleKey) }
+
+        allDeletedAllocs.forEach { enqueue(landlordId, "PAYMENT_ALLOCATION", it.allocationId, "DELETE", JSONObject(), triggerWorker = false) }
+        receipts.forEach { enqueue(landlordId, "RECEIPT", it.receiptId, "DELETE", JSONObject(), triggerWorker = false) }
+        payments.forEach { enqueue(landlordId, "PAYMENT", it.paymentId, "DELETE", JSONObject(), triggerWorker = false) }
+        lineItems.forEach { enqueue(landlordId, "BILL_LINE_ITEM", it.lineItemId, "DELETE", JSONObject(), triggerWorker = false) }
+        bills.forEach { enqueue(landlordId, "BILL", it.billId, "DELETE", JSONObject(), triggerWorker = false) }
+        readings.forEach { enqueue(landlordId, "METER_READING", it.readingId, "DELETE", JSONObject(), triggerWorker = false) }
+        deposits.forEach { enqueue(landlordId, "DEPOSIT", it.depositId, "DELETE", JSONObject(), triggerWorker = false) }
+        reminders.forEach { enqueue(landlordId, "TENANCY_REMINDER", it.reminderId, "DELETE", JSONObject(), triggerWorker = false) }
+        documents.forEach { enqueue(landlordId, "DOCUMENT", it.documentId, "DELETE", JSONObject(), triggerWorker = false) }
+        notifications.forEach { enqueue(landlordId, "NOTIFICATION", it.notificationId, "DELETE", JSONObject(), triggerWorker = false) }
+        tenancies.forEach { enqueue(landlordId, "TENANCY", it.tenancyId, "DELETE", JSONObject(), triggerWorker = false) }
+        meters.forEach { enqueue(landlordId, "METER", it.meterId, "DELETE", JSONObject(), triggerWorker = false) }
+        unitRates.forEach { enqueue(landlordId, "RATE_HISTORY", it.rateId, "DELETE", JSONObject(), triggerWorker = false) }
+        enqueue(landlordId, "UNIT", unitId, "DELETE", JSONObject(), triggerWorker = false)
+        updatedProp?.let { prop ->
+            enqueue(
+                landlordId,
+                "PROPERTY",
+                prop.propertyId,
+                "UPDATE",
+                JSONObject().apply { put("totalUnits", prop.totalUnits) },
+                triggerWorker = autoSync
+            )
+        } ?: if (autoSync) SyncWorker.enqueueNow(context, landlordId) else Unit
+
+        logAudit(
+            landlordId,
+            "UNIT",
+            unitId,
+            "DELETE",
+            previousValues = "{\"unitName\":\"${unit.unitName}\",\"tenancies\":${tenancies.size},\"bills\":${bills.size},\"payments\":${payments.size}}"
+        )
+        reconcileAndProcessReminders(landlordId, emitDueNotifications = false)
+        return Result.success("${unit.unitName} and all linked records deleted.")
+    }
+
+    suspend fun getTenantDeleteImpact(landlordId: String, tenantId: String): EntityDeleteImpact {
+        val tenant = db.tenantTenancyDao().getTenant(landlordId, tenantId)
+        val tenancies = db.tenantTenancyDao().getTenancies(landlordId).filter { it.tenantId == tenantId }
+        val tenancyIds = tenancies.map { it.tenancyId }.toSet()
+        val activeTenancies = tenancies.count { it.tenancyStatus == "ACTIVE" }
+        val bills = db.billingPaymentDao().getBills(landlordId)
+            .filter { it.tenantId == tenantId || it.tenancyId in tenancyIds }
+        val billIds = bills.map { it.billId }.toSet()
+        val allocations = db.billingPaymentDao().getAllocations(landlordId)
+            .filter { it.originalBillId in billIds }
+        val allocPaymentIds = allocations.map { it.paymentId }.toSet()
+        val payments = db.billingPaymentDao().getPayments(landlordId)
+            .filter { it.tenantId == tenantId || it.billId in billIds || it.paymentId in allocPaymentIds }
+        val paymentIds = payments.map { it.paymentId }.toSet()
+        val readings = db.electricityDao().getMeterReadings(landlordId)
+            .filter { it.tenancyId in tenancyIds }
+        val deposits = db.tenantTenancyDao().getDeposits(landlordId)
+            .filter { it.tenantId == tenantId || it.tenancyId in tenancyIds }
+        val documents = db.documentNotificationSyncDao().getDocuments(landlordId)
+            .filter {
+                it.tenantId == tenantId || it.tenancyId in tenancyIds ||
+                    it.billId in billIds || it.paymentId in paymentIds
+            }
+        return EntityDeleteImpact(
+            entityName = tenant?.fullName ?: "Tenant",
+            activeTenanciesCount = activeTenancies,
+            totalTenanciesCount = tenancies.size,
+            billCount = bills.size,
+            paymentCount = payments.size,
+            allocationCount = allocations.size,
+            readingCount = readings.size,
+            depositCount = deposits.size,
+            documentCount = documents.size,
+            canPermanentlyDelete = true,
+            canArchive = false,
+            blockReason = null
+        )
+    }
+
+    suspend fun deleteOrArchiveTenant(landlordId: String, tenantId: String): Result<String> {
+        val tenant = db.tenantTenancyDao().getTenant(landlordId, tenantId)
+            ?: return Result.failure(IllegalArgumentException("Tenant not found."))
+        val autoSync = securityManager.isAutoSyncEnabled()
+        val now = System.currentTimeMillis()
+
+        val tenancies = db.tenantTenancyDao().getTenancies(landlordId).filter { it.tenantId == tenantId }
+        val tenancyIds = tenancies.map { it.tenancyId }.toSet()
+        val affectedUnitIds = tenancies.map { it.unitId }.distinct()
+        val deposits = db.tenantTenancyDao().getDeposits(landlordId)
+            .filter { it.tenantId == tenantId || it.tenancyId in tenancyIds }
+        val reminders = db.reminderDao().getReminders(landlordId)
+            .filter { it.tenantId == tenantId || it.tenancyId in tenancyIds }
+        val bills = db.billingPaymentDao().getBills(landlordId)
+            .filter { it.tenantId == tenantId || it.tenancyId in tenancyIds }
+        val billIds = bills.map { it.billId }.toSet()
+        val lineItems = bills.flatMap { db.billingPaymentDao().getLineItemsForBill(landlordId, it.billId) }
+        val allAllocs = db.billingPaymentDao().getAllocations(landlordId)
+        val allocsToDelete = allAllocs.filter { it.originalBillId in billIds }
+        val allocPaymentIds = allocsToDelete.map { it.paymentId }.toSet()
+        val payments = db.billingPaymentDao().getPayments(landlordId)
+            .filter { it.tenantId == tenantId || it.billId in billIds || it.paymentId in allocPaymentIds }
+        val paymentIds = payments.map { it.paymentId }.toSet()
+        val extraAllocsForPayments = allAllocs.filter { it.paymentId in paymentIds && it.originalBillId !in billIds }
+        val allDeletedAllocs = (allocsToDelete + extraAllocsForPayments).distinctBy { it.allocationId }
+        val receipts = db.billingPaymentDao().getReceipts(landlordId)
+            .filter { it.tenantId == tenantId || it.paymentId in paymentIds || it.billId in billIds }
+        val readings = db.electricityDao().getMeterReadings(landlordId)
+            .filter { it.tenancyId in tenancyIds }
+        val documents = db.documentNotificationSyncDao().getDocuments(landlordId)
+            .filter {
+                it.tenantId == tenantId || it.tenancyId in tenancyIds ||
+                    it.billId in billIds || it.paymentId in paymentIds
+            }
+        val notifications = db.documentNotificationSyncDao().getNotifications(landlordId)
+            .filter {
+                it.tenantId == tenantId || it.tenancyId in tenancyIds ||
+                    it.billId in billIds || it.paymentId in paymentIds ||
+                    it.relatedEntityId == tenantId || it.relatedEntityId in tenancyIds ||
+                    it.relatedEntityId in billIds || it.relatedEntityId in paymentIds
+            }
+
+        val vacatedUnitIds = mutableListOf<String>()
+        db.withTransaction {
+            allDeletedAllocs.forEach { db.billingPaymentDao().deleteAllocationsForPayment(landlordId, it.paymentId) }
+            billIds.forEach { db.billingPaymentDao().deleteAllocationsForBill(landlordId, it) }
+            receipts.forEach { db.billingPaymentDao().deleteReceipt(landlordId, it.receiptId) }
+            payments.forEach { db.billingPaymentDao().deletePayment(landlordId, it.paymentId) }
+            bills.forEach {
+                db.billingPaymentDao().deleteLineItemsForBill(landlordId, it.billId)
+                db.billingPaymentDao().deleteBill(landlordId, it.billId)
+            }
+            readings.forEach { db.electricityDao().deleteReading(landlordId, it.readingId) }
+            deposits.forEach { db.tenantTenancyDao().deleteDeposit(landlordId, it.depositId) }
+            reminders.forEach { db.reminderDao().deleteReminder(landlordId, it.reminderId) }
+            documents.forEach { db.documentNotificationSyncDao().deleteDocument(landlordId, it.documentId) }
+            notifications.forEach { db.documentNotificationSyncDao().deleteNotification(landlordId, it.notificationId) }
+            tenancies.forEach { db.tenantTenancyDao().deleteTenancy(landlordId, it.tenancyId) }
+            db.tenantTenancyDao().deleteTenant(landlordId, tenantId)
+
+            affectedUnitIds.forEach { uId ->
+                val otherActive = db.tenantTenancyDao().getActiveTenancyForUnit(landlordId, uId)
+                if (otherActive == null) {
+                    db.propertyUnitDao().updateUnitOccupancy(landlordId, uId, "VACANT", now)
+                    vacatedUnitIds.add(uId)
+                }
+            }
+        }
+
+        payments.forEach { NotificationHelper.cancelPaymentNotification(context, it.paymentId) }
+        reminders.forEach { NotificationHelper.cancelReminderNotification(context, it.tenancyId, it.cycleKey) }
+
+        allDeletedAllocs.forEach { enqueue(landlordId, "PAYMENT_ALLOCATION", it.allocationId, "DELETE", JSONObject(), triggerWorker = false) }
+        receipts.forEach { enqueue(landlordId, "RECEIPT", it.receiptId, "DELETE", JSONObject(), triggerWorker = false) }
+        payments.forEach { enqueue(landlordId, "PAYMENT", it.paymentId, "DELETE", JSONObject(), triggerWorker = false) }
+        lineItems.forEach { enqueue(landlordId, "BILL_LINE_ITEM", it.lineItemId, "DELETE", JSONObject(), triggerWorker = false) }
+        bills.forEach { enqueue(landlordId, "BILL", it.billId, "DELETE", JSONObject(), triggerWorker = false) }
+        readings.forEach { enqueue(landlordId, "METER_READING", it.readingId, "DELETE", JSONObject(), triggerWorker = false) }
+        deposits.forEach { enqueue(landlordId, "DEPOSIT", it.depositId, "DELETE", JSONObject(), triggerWorker = false) }
+        reminders.forEach { enqueue(landlordId, "TENANCY_REMINDER", it.reminderId, "DELETE", JSONObject(), triggerWorker = false) }
+        documents.forEach { enqueue(landlordId, "DOCUMENT", it.documentId, "DELETE", JSONObject(), triggerWorker = false) }
+        notifications.forEach { enqueue(landlordId, "NOTIFICATION", it.notificationId, "DELETE", JSONObject(), triggerWorker = false) }
+        tenancies.forEach { enqueue(landlordId, "TENANCY", it.tenancyId, "DELETE", JSONObject(), triggerWorker = false) }
+        vacatedUnitIds.forEach { uId ->
+            enqueue(landlordId, "UNIT", uId, "UPDATE", JSONObject().apply { put("occupancyStatus", "VACANT") }, triggerWorker = false)
+        }
+        enqueue(landlordId, "TENANT", tenantId, "DELETE", JSONObject(), triggerWorker = autoSync)
+
+        logAudit(
+            landlordId,
+            "TENANT",
+            tenantId,
+            "DELETE",
+            previousValues = "{\"fullName\":\"${tenant.fullName}\",\"tenancies\":${tenancies.size},\"bills\":${bills.size},\"payments\":${payments.size}}"
+        )
+        reconcileAndProcessReminders(landlordId, emitDueNotifications = false)
+        return Result.success("${tenant.fullName} and all linked records deleted.")
     }
 
     // --- 3. TENANTS, DOCUMENTS & TENANCY ---
@@ -1135,6 +1914,81 @@ class RentBillBookRepository(
         return Result.success(entity)
     }
 
+    /**
+     * Bulk-creates TenantEntity records inside a single Room transaction.
+     * Strictly creates ONLY tenants (never tenancies, rooms, bills, payments, or readings),
+     * deduplicates against both the batch and existing tenants, and enqueues Firestore sync items
+     * respecting the Auto Sync ON/OFF preference.
+     */
+    suspend fun bulkCreateTenants(
+        landlordId: String,
+        rows: List<com.thecorporatedeveloper.rentbillbook.domain.model.BulkTenantRowInput>
+    ): Result<com.thecorporatedeveloper.rentbillbook.domain.model.BulkTenantCreationResult> {
+        val nonEmptyRows = rows.filter { it.fullName.isNotBlank() || it.mobileNumber.isNotBlank() }
+        if (nonEmptyRows.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Please enter at least one tenant."))
+        }
+        val existingTenants = db.tenantTenancyDao().getTenants(landlordId)
+        val validated = com.thecorporatedeveloper.rentbillbook.domain.usecase.BulkTenantValidator.validateBatch(
+            rows = nonEmptyRows,
+            existingTenants = existingTenants
+        )
+        val validRows = validated.filter { it.isValid }
+        val rejectedRows = validated.filter { !it.isValid }
+        if (validRows.isEmpty()) {
+            return Result.success(
+                com.thecorporatedeveloper.rentbillbook.domain.model.BulkTenantCreationResult(
+                    createdTenants = emptyList(),
+                    rejectedRows = rejectedRows
+                )
+            )
+        }
+
+        val now = System.currentTimeMillis()
+        val created = validRows.mapIndexed { idx, row ->
+            TenantEntity(
+                tenantId = uuid("ten"),
+                landlordId = landlordId,
+                fullName = row.trimmedName,
+                mobileNumber = row.formattedMobile,
+                tenantType = "INDIVIDUAL",
+                memberCount = 1,
+                profilePhotoPath = null,
+                notes = null,
+                createdAt = now + idx,
+                updatedAt = now + idx
+            )
+        }
+
+        db.withTransaction {
+            for (entity in created) {
+                db.tenantTenancyDao().upsertTenant(entity)
+            }
+        }
+
+        for (entity in created) {
+            enqueue(
+                landlordId,
+                "TENANT",
+                entity.tenantId,
+                "CREATE",
+                JSONObject().apply {
+                    put("fullName", entity.fullName)
+                    put("mobileNumber", entity.mobileNumber)
+                    put("tenantType", entity.tenantType)
+                    put("memberCount", entity.memberCount)
+                }
+            )
+        }
+
+        return Result.success(
+            com.thecorporatedeveloper.rentbillbook.domain.model.BulkTenantCreationResult(
+                createdTenants = created,
+                rejectedRows = rejectedRows
+            )
+        )
+    }
+
     suspend fun getTenancyLinkSummary(landlordId: String, tenancyId: String): TenancyLinkSummary {
         val bills = db.billingPaymentDao().getBills(landlordId).filter { it.tenancyId == tenancyId }
         val billIds = bills.map { it.billId }.toSet()
@@ -1202,16 +2056,27 @@ class RentBillBookRepository(
         if (existingUnitTenancy != null) {
             return Result.failure(IllegalStateException("This unit already has an active tenant. Complete move-out first."))
         }
-        val existingTenantTenancy = db.tenantTenancyDao().getActiveTenancyForTenant(landlordId, tenantId)
-        if (existingTenantTenancy != null) {
-            return Result.failure(IllegalStateException("This tenant already has an active tenancy."))
-        }
+        // V2: One tenant CAN occupy multiple rooms simultaneously, each with independent accounting!
         val unit = db.propertyUnitDao().getUnit(landlordId, unitId)
             ?: return Result.failure(IllegalArgumentException("Selected unit not found."))
         val tenant = db.tenantTenancyDao().getTenant(landlordId, tenantId)
             ?: return Result.failure(IllegalArgumentException("Selected tenant not found."))
 
         val effectivePropertyId = unit.propertyId.ifBlank { propertyId }
+        val property = db.propertyUnitDao().getProperty(landlordId, effectivePropertyId)
+        val rates = db.electricityDao().getRateHistory(landlordId)
+        val resolvedElectricityRate = if (electricityRatePaise > 0L) {
+            electricityRatePaise
+        } else {
+            BillingEngine.resolveEffectiveRatePaise(
+                propertyId = effectivePropertyId,
+                unitId = unitId,
+                asOfDateIso = cleanMoveIn,
+                rateHistory = rates,
+                unitFallbackRatePaise = unit.electricityRatePaise,
+                propertyDefaultRatePaise = property?.defaultElectricityRatePaise ?: 0L
+            )
+        }
         val cleanNotes = notes?.trim()?.ifBlank { null }?.take(1000)
         val now = System.currentTimeMillis()
         val tenancyId = uuid("tcy")
@@ -1223,7 +2088,7 @@ class RentBillBookRepository(
             tenantId = tenantId,
             moveInDate = cleanMoveIn,
             monthlyRentPaise = monthlyRentPaise,
-            electricityRatePaise = electricityRatePaise,
+            electricityRatePaise = resolvedElectricityRate,
             initialMeterReading = initialMeterReading,
             initialReadingDocumentId = initialPhotoDocId,
             depositAmountPaise = effectiveDepositAmount,
@@ -1234,8 +2099,25 @@ class RentBillBookRepository(
             createdAt = now,
             updatedAt = now
         )
-        db.tenantTenancyDao().upsertTenancy(tenancy)
-        db.propertyUnitDao().updateUnitOccupancy(landlordId, unitId, "OCCUPIED", now)
+        val syncedCreateUnitRent = BillingEngine.resolveSynchronizedUnitRentPaise(
+            targetUnit = unit,
+            updatedTenancy = tenancy,
+            currentActiveTenancyForUnit = null
+        )
+        db.withTransaction {
+            db.tenantTenancyDao().upsertTenancy(tenancy)
+            if (syncedCreateUnitRent != null && syncedCreateUnitRent != unit.monthlyRentPaise) {
+                db.propertyUnitDao().upsertUnit(
+                    unit.copy(
+                        monthlyRentPaise = syncedCreateUnitRent,
+                        occupancyStatus = "OCCUPIED",
+                        updatedAt = now
+                    )
+                )
+            } else {
+                db.propertyUnitDao().updateUnitOccupancy(landlordId, unitId, "OCCUPIED", now)
+            }
+        }
 
         enqueue(
             landlordId,
@@ -1248,7 +2130,7 @@ class RentBillBookRepository(
                 put("tenantId", tenantId)
                 put("moveInDate", cleanMoveIn)
                 put("monthlyRentPaise", monthlyRentPaise)
-                put("electricityRatePaise", electricityRatePaise)
+                put("electricityRatePaise", resolvedElectricityRate)
                 put("initialMeterReading", initialMeterReading)
                 if (initialPhotoDocId != null) put("initialReadingDocumentId", initialPhotoDocId)
                 put("depositAmountPaise", effectiveDepositAmount)
@@ -1263,7 +2145,12 @@ class RentBillBookRepository(
             "UNIT",
             unitId,
             "UPDATE",
-            JSONObject().apply { put("occupancyStatus", "OCCUPIED") }
+            JSONObject().apply {
+                put("occupancyStatus", "OCCUPIED")
+                if (syncedCreateUnitRent != null) {
+                    put("monthlyRentPaise", syncedCreateUnitRent)
+                }
+            }
         )
 
         if (normalizedDepositStatus == "PAID" && effectiveDepositAmount > 0L && effectiveDepositDate != null) {
@@ -1460,8 +2347,25 @@ class RentBillBookRepository(
                     createdAt = now,
                     updatedAt = now
                 )
-                db.tenantTenancyDao().upsertTenancy(newTenancy)
-                db.propertyUnitDao().updateUnitOccupancy(landlordId, newUnitId, "OCCUPIED", now)
+                val syncedReassignRent = BillingEngine.resolveSynchronizedUnitRentPaise(
+                    targetUnit = targetUnit,
+                    updatedTenancy = newTenancy,
+                    currentActiveTenancyForUnit = null
+                )
+                db.withTransaction {
+                    db.tenantTenancyDao().upsertTenancy(newTenancy)
+                    if (syncedReassignRent != null && syncedReassignRent != targetUnit.monthlyRentPaise) {
+                        db.propertyUnitDao().upsertUnit(
+                            targetUnit.copy(
+                                monthlyRentPaise = syncedReassignRent,
+                                occupancyStatus = "OCCUPIED",
+                                updatedAt = now
+                            )
+                        )
+                    } else {
+                        db.propertyUnitDao().updateUnitOccupancy(landlordId, newUnitId, "OCCUPIED", now)
+                    }
+                }
                 enqueue(
                     landlordId,
                     "TENANCY",
@@ -1487,7 +2391,12 @@ class RentBillBookRepository(
                     "UNIT",
                     newUnitId,
                     "UPDATE",
-                    JSONObject().apply { put("occupancyStatus", "OCCUPIED") }
+                    JSONObject().apply {
+                        put("occupancyStatus", "OCCUPIED")
+                        if (syncedReassignRent != null) {
+                            put("monthlyRentPaise", syncedReassignRent)
+                        }
+                    }
                 )
                 if (normalizedDepositStatus == "PAID" && effectiveDepositAmount > 0L && effectiveDepositDate != null) {
                     val newDep = DepositEntity(
@@ -1552,7 +2461,39 @@ class RentBillBookRepository(
             notes = cleanNotes,
             updatedAt = now
         )
-        db.tenantTenancyDao().upsertTenancy(updated)
+        val activeOnTargetUnit = db.tenantTenancyDao().getActiveTenancyForUnit(landlordId, newUnitId)
+        val syncedUnitRentPaise = BillingEngine.resolveSynchronizedUnitRentPaise(
+            targetUnit = targetUnit,
+            updatedTenancy = updated,
+            currentActiveTenancyForUnit = activeOnTargetUnit
+        )
+        val shouldSyncUnitRent = syncedUnitRentPaise != null && syncedUnitRentPaise != targetUnit.monthlyRentPaise
+        var oldUnitMarkedVacant = false
+
+        db.withTransaction {
+            db.tenantTenancyDao().upsertTenancy(updated)
+            if (unitChanged) {
+                val otherActiveOnOld = db.tenantTenancyDao().getActiveTenancyForUnit(landlordId, existing.unitId)
+                if (otherActiveOnOld == null) {
+                    db.propertyUnitDao().updateUnitOccupancy(landlordId, existing.unitId, "VACANT", now)
+                    oldUnitMarkedVacant = true
+                }
+                db.propertyUnitDao().upsertUnit(
+                    targetUnit.copy(
+                        monthlyRentPaise = syncedUnitRentPaise ?: targetUnit.monthlyRentPaise,
+                        occupancyStatus = "OCCUPIED",
+                        updatedAt = now
+                    )
+                )
+            } else if (shouldSyncUnitRent) {
+                db.propertyUnitDao().upsertUnit(
+                    targetUnit.copy(
+                        monthlyRentPaise = syncedUnitRentPaise,
+                        updatedAt = now
+                    )
+                )
+            }
+        }
 
         enqueue(
             landlordId,
@@ -1578,25 +2519,25 @@ class RentBillBookRepository(
             }
         )
 
-        if (unitChanged) {
-            val otherActiveOnOld = db.tenantTenancyDao().getActiveTenancyForUnit(landlordId, existing.unitId)
-            if (otherActiveOnOld == null) {
-                db.propertyUnitDao().updateUnitOccupancy(landlordId, existing.unitId, "VACANT", now)
-                enqueue(
-                    landlordId,
-                    "UNIT",
-                    existing.unitId,
-                    "UPDATE",
-                    JSONObject().apply { put("occupancyStatus", "VACANT") }
-                )
-            }
-            db.propertyUnitDao().updateUnitOccupancy(landlordId, newUnitId, "OCCUPIED", now)
+        if (oldUnitMarkedVacant) {
+            enqueue(
+                landlordId,
+                "UNIT",
+                existing.unitId,
+                "UPDATE",
+                JSONObject().apply { put("occupancyStatus", "VACANT") }
+            )
+        }
+        if (unitChanged || shouldSyncUnitRent) {
             enqueue(
                 landlordId,
                 "UNIT",
                 newUnitId,
                 "UPDATE",
-                JSONObject().apply { put("occupancyStatus", "OCCUPIED") }
+                JSONObject().apply {
+                    if (unitChanged) put("occupancyStatus", "OCCUPIED")
+                    if (syncedUnitRentPaise != null) put("monthlyRentPaise", syncedUnitRentPaise)
+                }
             )
         }
 
@@ -1733,50 +2674,373 @@ class RentBillBookRepository(
     }
 
     /**
-     * Safely deletes a tenancy ONLY when zero bills, payments, meter readings, or deposits
-     * are linked to it. Updates the unit back to VACANT while preserving tenant & property records.
+     * Permanently deletes a tenancy and all linked records (bills, line items, payments, allocations,
+     * receipts, meter readings, deposits, reminders, documents, notifications) atomically,
+     * and restores the room to VACANT if no other active tenancy exists.
      */
     suspend fun deleteTenancySafely(landlordId: String, tenancyId: String): Result<Unit> {
-        val existing = db.tenantTenancyDao().getTenancy(landlordId, tenancyId)
+        return removeIncorrectTenancy(
+            landlordId = landlordId,
+            tenancyId = tenancyId,
+            reverseAndRemoveFinancials = true,
+            reason = "Tenancy deleted by landlord"
+        )
+    }
+
+    // --- 3B. V2 TENANCY CORRECTION & SAFE REMOVAL ---
+    suspend fun getTenancyImpactSummary(landlordId: String, tenancyId: String): TenancyImpactSummary? {
+        val tenancy = db.tenantTenancyDao().getTenancy(landlordId, tenancyId) ?: return null
+        val tenant = db.tenantTenancyDao().getTenant(landlordId, tenancy.tenantId)
+        val property = db.propertyUnitDao().getProperty(landlordId, tenancy.propertyId)
+        val unit = db.propertyUnitDao().getUnit(landlordId, tenancy.unitId)
+        val bills = db.billingPaymentDao().getBillsForTenancyAsc(landlordId, tenancyId)
+        val billIds = bills.map { it.billId }.toSet()
+        val payments = if (billIds.isEmpty()) emptyList() else db.billingPaymentDao().getPayments(landlordId)
+            .filter { it.billId in billIds && it.paymentStatus != "REVERSED" && it.paymentStatus != "REJECTED" }
+        val activePaymentIds = payments.map { it.paymentId }.toSet()
+        val allocations = db.billingPaymentDao().getAllocations(landlordId)
+        val readingCount = db.electricityDao().getMeterReadings(landlordId).count { it.tenancyId == tenancyId }
+        val depositCount = db.tenantTenancyDao().getDeposits(landlordId).count { it.tenancyId == tenancyId }
+        val totalPaid = payments.sumOf { it.amountPaise }
+        val outstanding = BillingEngine.computeTenancyOutstandingPaise(bills, allocations, activePaymentIds)
+        return TenancyImpactSummary(
+            tenancy = tenancy,
+            tenant = tenant,
+            property = property,
+            unit = unit,
+            readingCount = readingCount,
+            billCount = bills.size,
+            paymentCount = payments.size,
+            depositCount = depositCount,
+            totalPaidPaise = totalPaid,
+            outstandingPaise = outstanding
+        )
+    }
+
+    /**
+     * Reassigns an existing tenancy (and all its dependent bills, payments, receipts, deposits,
+     * documents, and reminders) to the correct tenant cleanly with full audit trail & Firestore sync.
+     */
+    suspend fun correctTenancyTenantAssignment(
+        landlordId: String,
+        tenancyId: String,
+        newTenantId: String,
+        reason: String
+    ): Result<TenancyEntity> {
+        val tenancy = db.tenantTenancyDao().getTenancy(landlordId, tenancyId)
             ?: return Result.failure(IllegalArgumentException("Tenancy not found."))
-        val links = getTenancyLinkSummary(landlordId, tenancyId)
-        if (!links.canPermanentlyDelete) {
-            val reasons = buildList {
-                if (links.billCount > 0) add("${links.billCount} bill(s)")
-                if (links.paymentCount > 0) add("${links.paymentCount} payment(s)")
-                if (links.readingCount > 0) add("${links.readingCount} meter reading(s)")
-                if (links.depositCount > 0) add("${links.depositCount} deposit record(s)")
-            }.joinToString(", ")
-            return Result.failure(
-                IllegalStateException(
-                    "Cannot permanently delete this tenancy because it has linked financial records ($reasons). " +
-                        "Use Move-out / Close Tenancy instead to preserve your accounting history."
-                )
+        if (tenancy.tenantId == newTenantId) {
+            return Result.failure(IllegalArgumentException("Selected tenant is already assigned to this tenancy."))
+        }
+        val newTenant = db.tenantTenancyDao().getTenant(landlordId, newTenantId)
+            ?: return Result.failure(IllegalArgumentException("Selected tenant not found."))
+        val oldTenant = db.tenantTenancyDao().getTenant(landlordId, tenancy.tenantId)
+        val now = System.currentTimeMillis()
+        val cleanReason = reason.trim().ifBlank { "Tenant assignment correction" }
+        val updatedNotes = listOfNotNull(
+            tenancy.notes,
+            "Tenant corrected from ${oldTenant?.fullName ?: tenancy.tenantId} to ${newTenant.fullName}: $cleanReason"
+        ).joinToString(" | ").take(1000)
+
+        val updatedTenancy = tenancy.copy(
+            tenantId = newTenantId,
+            notes = updatedNotes,
+            updatedAt = now
+        )
+        val bills = db.billingPaymentDao().getBillsForTenancyAsc(landlordId, tenancyId)
+        val billIds = bills.map { it.billId }.toSet()
+        val payments = db.billingPaymentDao().getPayments(landlordId).filter { it.billId in billIds }
+        val paymentIds = payments.map { it.paymentId }.toSet()
+        val receipts = db.billingPaymentDao().getReceipts(landlordId).filter { it.paymentId in paymentIds || it.billId in billIds }
+        val deposits = db.tenantTenancyDao().getDeposits(landlordId).filter { it.tenancyId == tenancyId }
+        val docs = db.documentNotificationSyncDao().getDocuments(landlordId)
+            .filter { it.tenancyId == tenancyId || it.billId in billIds || it.paymentId in paymentIds }
+
+        db.withTransaction {
+            db.tenantTenancyDao().upsertTenancy(updatedTenancy)
+            bills.forEach { b -> db.billingPaymentDao().upsertBill(b.copy(tenantId = newTenantId, updatedAt = now)) }
+            payments.forEach { p -> db.billingPaymentDao().upsertPayment(p.copy(tenantId = newTenantId)) }
+            receipts.forEach { r -> db.billingPaymentDao().upsertReceipt(r.copy(tenantId = newTenantId)) }
+            deposits.forEach { d -> db.tenantTenancyDao().upsertDeposit(d.copy(tenantId = newTenantId, updatedAt = now)) }
+            docs.forEach { doc -> db.documentNotificationSyncDao().upsertDocument(doc.copy(tenantId = newTenantId)) }
+        }
+
+        enqueue(
+            landlordId, "TENANCY", tenancyId, "UPDATE",
+            JSONObject().apply {
+                put("tenantId", newTenantId)
+                put("notes", updatedNotes)
+            },
+            triggerWorker = false
+        )
+        bills.forEach { b ->
+            enqueue(
+                landlordId, "BILL", b.billId, "UPDATE",
+                JSONObject().apply {
+                    put("isTenantReassignment", true)
+                    put("tenantId", newTenantId)
+                },
+                triggerWorker = false
             )
         }
-        val now = System.currentTimeMillis()
-        db.tenantTenancyDao().deleteTenancy(landlordId, tenancyId)
-        enqueue(landlordId, "TENANCY", tenancyId, "DELETE", JSONObject())
+        payments.forEach { p ->
+            enqueue(
+                landlordId, "PAYMENT", p.paymentId, "UPDATE",
+                JSONObject().apply { put("tenantId", newTenantId) },
+                triggerWorker = false
+            )
+        }
+        receipts.forEach { r ->
+            enqueue(
+                landlordId, "RECEIPT", r.receiptId, "UPDATE",
+                JSONObject().apply { put("tenantId", newTenantId) },
+                triggerWorker = false
+            )
+        }
+        deposits.forEach { d ->
+            enqueue(
+                landlordId, "DEPOSIT", d.depositId, "UPDATE",
+                JSONObject().apply { put("tenantId", newTenantId) },
+                triggerWorker = false
+            )
+        }
+        docs.forEach { doc ->
+            enqueue(
+                landlordId, "DOCUMENT", doc.documentId, "UPDATE",
+                JSONObject().apply { put("tenantId", newTenantId) },
+                triggerWorker = false
+            )
+        }
+        logAudit(
+            landlordId,
+            "TENANCY",
+            tenancyId,
+            "CORRECT_TENANT",
+            previousValues = "{\"tenantId\":\"${tenancy.tenantId}\"}",
+            newValues = "{\"tenantId\":\"$newTenantId\",\"reason\":\"$cleanReason\"}"
+        )
+        reconcileAndProcessReminders(landlordId, emitDueNotifications = false)
+        return Result.success(updatedTenancy)
+    }
 
-        if (existing.tenancyStatus == "ACTIVE") {
+    /**
+     * Transfers an active tenancy to another vacant room:
+     * - If zero bills/payments/readings exist, moves tenancy cleanly to the new room.
+     * - If financial/reading history exists, closes the old room tenancy (preserving history)
+     *   and opens a fresh active tenancy on the target room.
+     */
+    suspend fun transferTenancyToAnotherRoom(
+        landlordId: String,
+        tenancyId: String,
+        targetPropertyId: String,
+        targetUnitId: String,
+        moveInDate: String,
+        monthlyRentPaise: Long,
+        initialMeterReading: Long,
+        reason: String
+    ): Result<TenancyEntity> {
+        val existing = db.tenantTenancyDao().getTenancy(landlordId, tenancyId)
+            ?: return Result.failure(IllegalArgumentException("Tenancy not found."))
+        val targetProperty = db.propertyUnitDao().getProperty(landlordId, targetPropertyId)
+        val rates = db.electricityDao().getRateHistory(landlordId)
+        val effectiveRate = BillingEngine.resolveEffectiveRatePaise(
+            propertyId = targetPropertyId,
+            unitId = targetUnitId,
+            asOfDateIso = moveInDate,
+            rateHistory = rates,
+            unitFallbackRatePaise = existing.electricityRatePaise,
+            propertyDefaultRatePaise = targetProperty?.defaultElectricityRatePaise ?: 0L
+        )
+        val note = listOfNotNull(existing.notes, reason.trim().ifBlank { null }).joinToString(" | ").ifBlank { null }
+        return updateTenancy(
+            landlordId = landlordId,
+            tenancyId = tenancyId,
+            newPropertyId = targetPropertyId,
+            newUnitId = targetUnitId,
+            moveInDate = moveInDate,
+            monthlyRentPaise = monthlyRentPaise,
+            electricityRatePaise = effectiveRate,
+            initialMeterReading = initialMeterReading,
+            depositAmountPaise = existing.depositAmountPaise,
+            depositReceivedDate = existing.depositReceivedDate,
+            notes = note,
+            reassignWithHistoryMode = true,
+            depositStatus = existing.depositStatus
+        )
+    }
+
+    /**
+     * Atomically cascade-deletes a tenancy and ALL dependent records belonging to THIS tenancy only
+     * (bills, line items, payments, allocations, receipts, readings, deposits, reminders, documents, notifications),
+     * restores the unit to VACANT if no other active tenancy exists, and preserves unrelated records.
+     */
+    suspend fun removeIncorrectTenancy(
+        landlordId: String,
+        tenancyId: String,
+        reverseAndRemoveFinancials: Boolean,
+        reason: String
+    ): Result<Unit> {
+        val existing = db.tenantTenancyDao().getTenancy(landlordId, tenancyId)
+            ?: return Result.failure(IllegalArgumentException("Tenancy not found."))
+        val autoSync = securityManager.isAutoSyncEnabled()
+        val cleanReason = reason.trim().ifBlank { "Tenancy removed by landlord" }
+        val now = System.currentTimeMillis()
+
+        val bills = db.billingPaymentDao().getBillsForTenancyAsc(landlordId, tenancyId)
+        val billIds = bills.map { it.billId }.toSet()
+        val lineItems = bills.flatMap { db.billingPaymentDao().getLineItemsForBill(landlordId, it.billId) }
+        val allAllocs = db.billingPaymentDao().getAllocations(landlordId)
+        val allocsToDelete = allAllocs.filter { it.originalBillId in billIds }
+        val allocPaymentIds = allocsToDelete.map { it.paymentId }.toSet()
+        val payments = db.billingPaymentDao().getPayments(landlordId)
+            .filter { it.billId in billIds || it.paymentId in allocPaymentIds }
+        val paymentIds = payments.map { it.paymentId }.toSet()
+        val extraAllocsForPayments = allAllocs.filter { it.paymentId in paymentIds && it.originalBillId !in billIds }
+        val allDeletedAllocs = (allocsToDelete + extraAllocsForPayments).distinctBy { it.allocationId }
+        val receipts = db.billingPaymentDao().getReceipts(landlordId)
+            .filter { it.paymentId in paymentIds || it.billId in billIds }
+        val readings = db.electricityDao().getMeterReadings(landlordId).filter { it.tenancyId == tenancyId }
+        val deposits = db.tenantTenancyDao().getDeposits(landlordId).filter { it.tenancyId == tenancyId }
+        val reminders = db.reminderDao().getReminders(landlordId).filter { it.tenancyId == tenancyId }
+        val documents = db.documentNotificationSyncDao().getDocuments(landlordId)
+            .filter { it.tenancyId == tenancyId || it.billId in billIds || it.paymentId in paymentIds }
+        val notifications = db.documentNotificationSyncDao().getNotifications(landlordId)
+            .filter {
+                it.tenancyId == tenancyId || it.billId in billIds || it.paymentId in paymentIds ||
+                    it.relatedEntityId == tenancyId || it.relatedEntityId in billIds || it.relatedEntityId in paymentIds
+            }
+
+        var unitBecameVacant = false
+        db.withTransaction {
+            allDeletedAllocs.forEach { db.billingPaymentDao().deleteAllocationsForPayment(landlordId, it.paymentId) }
+            billIds.forEach { db.billingPaymentDao().deleteAllocationsForBill(landlordId, it) }
+            receipts.forEach { db.billingPaymentDao().deleteReceipt(landlordId, it.receiptId) }
+            payments.forEach { db.billingPaymentDao().deletePayment(landlordId, it.paymentId) }
+            bills.forEach {
+                db.billingPaymentDao().deleteLineItemsForBill(landlordId, it.billId)
+                db.billingPaymentDao().deleteBill(landlordId, it.billId)
+            }
+            readings.forEach { db.electricityDao().deleteReading(landlordId, it.readingId) }
+            deposits.forEach { db.tenantTenancyDao().deleteDeposit(landlordId, it.depositId) }
+            reminders.forEach { db.reminderDao().deleteReminder(landlordId, it.reminderId) }
+            documents.forEach { db.documentNotificationSyncDao().deleteDocument(landlordId, it.documentId) }
+            notifications.forEach { db.documentNotificationSyncDao().deleteNotification(landlordId, it.notificationId) }
+            db.tenantTenancyDao().deleteTenancy(landlordId, tenancyId)
+
             val otherActive = db.tenantTenancyDao().getActiveTenancyForUnit(landlordId, existing.unitId)
             if (otherActive == null) {
                 db.propertyUnitDao().updateUnitOccupancy(landlordId, existing.unitId, "VACANT", now)
-                enqueue(
-                    landlordId,
-                    "UNIT",
-                    existing.unitId,
-                    "UPDATE",
-                    JSONObject().apply { put("occupancyStatus", "VACANT") }
-                )
+                unitBecameVacant = true
             }
+        }
+
+        payments.forEach { NotificationHelper.cancelPaymentNotification(context, it.paymentId) }
+        reminders.forEach { NotificationHelper.cancelReminderNotification(context, it.tenancyId, it.cycleKey) }
+
+        allDeletedAllocs.forEach { enqueue(landlordId, "PAYMENT_ALLOCATION", it.allocationId, "DELETE", JSONObject(), triggerWorker = false) }
+        receipts.forEach { enqueue(landlordId, "RECEIPT", it.receiptId, "DELETE", JSONObject(), triggerWorker = false) }
+        payments.forEach { enqueue(landlordId, "PAYMENT", it.paymentId, "DELETE", JSONObject(), triggerWorker = false) }
+        lineItems.forEach { enqueue(landlordId, "BILL_LINE_ITEM", it.lineItemId, "DELETE", JSONObject(), triggerWorker = false) }
+        bills.forEach { enqueue(landlordId, "BILL", it.billId, "DELETE", JSONObject(), triggerWorker = false) }
+        readings.forEach { enqueue(landlordId, "METER_READING", it.readingId, "DELETE", JSONObject(), triggerWorker = false) }
+        deposits.forEach { enqueue(landlordId, "DEPOSIT", it.depositId, "DELETE", JSONObject(), triggerWorker = false) }
+        reminders.forEach { enqueue(landlordId, "TENANCY_REMINDER", it.reminderId, "DELETE", JSONObject(), triggerWorker = false) }
+        documents.forEach { enqueue(landlordId, "DOCUMENT", it.documentId, "DELETE", JSONObject(), triggerWorker = false) }
+        notifications.forEach { enqueue(landlordId, "NOTIFICATION", it.notificationId, "DELETE", JSONObject(), triggerWorker = false) }
+        enqueue(landlordId, "TENANCY", tenancyId, "DELETE", JSONObject(), triggerWorker = !unitBecameVacant && autoSync)
+        if (unitBecameVacant) {
+            enqueue(
+                landlordId,
+                "UNIT",
+                existing.unitId,
+                "UPDATE",
+                JSONObject().apply { put("occupancyStatus", "VACANT") },
+                triggerWorker = autoSync
+            )
         }
         logAudit(
             landlordId,
             "TENANCY",
             tenancyId,
             "DELETE",
-            previousValues = "{\"unitId\":\"${existing.unitId}\",\"tenantId\":\"${existing.tenantId}\"}",
+            previousValues = "{\"unitId\":\"${existing.unitId}\",\"tenantId\":\"${existing.tenantId}\",\"bills\":${bills.size},\"payments\":${payments.size},\"readings\":${readings.size}}",
+            newValues = "{\"deleted\":true,\"reason\":\"$cleanReason\"}"
+        )
+        reconcileAndProcessReminders(landlordId, emitDueNotifications = false)
+        return Result.success(Unit)
+    }
+
+    suspend fun getPaymentDeleteImpact(landlordId: String, paymentId: String): EntityDeleteImpact {
+        val payment = db.billingPaymentDao().getPayment(landlordId, paymentId)
+        val allocs = db.billingPaymentDao().getAllocationsForPayment(landlordId, paymentId)
+        val docs = db.documentNotificationSyncDao().getDocuments(landlordId).filter { it.paymentId == paymentId }
+        return EntityDeleteImpact(
+            entityName = payment?.paymentNumber ?: "Payment",
+            billCount = allocs.map { it.originalBillId }.distinct().size,
+            paymentCount = 1,
+            allocationCount = allocs.size,
+            documentCount = docs.size,
+            canPermanentlyDelete = true
+        )
+    }
+
+    suspend fun deletePaymentCascade(landlordId: String, paymentId: String): Result<Unit> {
+        val payment = db.billingPaymentDao().getPayment(landlordId, paymentId)
+            ?: return Result.failure(IllegalArgumentException("Payment not found."))
+        val autoSync = securityManager.isAutoSyncEnabled()
+
+        val allocationsToRemove = db.billingPaymentDao().getAllocationsForPayment(landlordId, paymentId)
+        val receipt = db.billingPaymentDao().getReceiptForPayment(landlordId, paymentId)
+        val documents = db.documentNotificationSyncDao().getDocuments(landlordId).filter { it.paymentId == paymentId }
+        val payNotifId = NotificationContract.paymentNotificationId(paymentId)
+        val notifications = db.documentNotificationSyncDao().getNotifications(landlordId)
+            .filter { it.paymentId == paymentId || it.relatedEntityId == paymentId || it.notificationId == payNotifId }
+        val affectedBillIds = (allocationsToRemove.map { it.originalBillId } + payment.billId).distinct()
+        val affectedTenancyIds = affectedBillIds.mapNotNull { bid ->
+            db.billingPaymentDao().getBill(landlordId, bid)?.tenancyId?.takeIf { it.isNotBlank() }
+        }.distinct()
+
+        db.withTransaction {
+            db.billingPaymentDao().deleteAllocationsForPayment(landlordId, paymentId)
+            if (receipt != null) {
+                db.billingPaymentDao().deleteReceipt(landlordId, receipt.receiptId)
+            } else {
+                db.billingPaymentDao().deleteReceiptForPayment(landlordId, paymentId)
+            }
+            documents.forEach { db.documentNotificationSyncDao().deleteDocument(landlordId, it.documentId) }
+            notifications.forEach { db.documentNotificationSyncDao().deleteNotification(landlordId, it.notificationId) }
+            db.billingPaymentDao().deletePayment(landlordId, paymentId)
+        }
+
+        NotificationHelper.cancelPaymentNotification(context, paymentId)
+
+        allocationsToRemove.forEach { alc ->
+            enqueue(landlordId, "PAYMENT_ALLOCATION", alc.allocationId, "DELETE", JSONObject(), triggerWorker = false)
+        }
+        if (receipt != null) {
+            enqueue(landlordId, "RECEIPT", receipt.receiptId, "DELETE", JSONObject(), triggerWorker = false)
+        }
+        documents.forEach { doc ->
+            enqueue(landlordId, "DOCUMENT", doc.documentId, "DELETE", JSONObject(), triggerWorker = false)
+        }
+        notifications.forEach { notif ->
+            enqueue(landlordId, "NOTIFICATION", notif.notificationId, "DELETE", JSONObject(), triggerWorker = false)
+        }
+        enqueue(landlordId, "PAYMENT", paymentId, "DELETE", JSONObject(), triggerWorker = false)
+
+        affectedTenancyIds.forEach { tid ->
+            recalculateTenancyBillBalances(landlordId, tid)
+        }
+        if (autoSync) {
+            SyncWorker.enqueueNow(context, landlordId)
+        }
+
+        logAudit(
+            landlordId,
+            "PAYMENT",
+            paymentId,
+            "DELETE",
+            previousValues = "{\"paymentNumber\":\"${payment.paymentNumber}\",\"amountPaise\":${payment.amountPaise},\"removedAllocations\":${allocationsToRemove.size}}",
             newValues = "{\"deleted\":true}"
         )
         reconcileAndProcessReminders(landlordId, emitDueNotifications = false)
@@ -1922,11 +3186,78 @@ class RentBillBookRepository(
                 put("effectiveFrom", effectiveFrom)
             }
         )
-        // Update unit's current default display rate (historical bills/readings are NEVER recalculated!)
-        if (!unitId.isNullOrBlank()) {
-            val unit = db.propertyUnitDao().getUnit(landlordId, unitId)
-            if (unit != null) {
-                db.propertyUnitDao().upsertUnit(unit.copy(electricityRatePaise = amountPaise, updatedAt = now))
+        // Update current display rate snapshots only when effectiveFrom is today or earlier
+        // (historical bills and meter readings are NEVER recalculated!)
+        if (effectiveFrom <= DateUtils.todayIso()) {
+            if (unitId.isNullOrBlank()) {
+                val property = db.propertyUnitDao().getProperty(landlordId, propertyId)
+                if (property != null && property.defaultElectricityRatePaise != amountPaise) {
+                    val updatedProperty = property.copy(defaultElectricityRatePaise = amountPaise, updatedAt = now)
+                    db.propertyUnitDao().upsertProperty(updatedProperty)
+                    enqueue(
+                        landlordId,
+                        "PROPERTY",
+                        updatedProperty.propertyId,
+                        "UPDATE",
+                        JSONObject().apply {
+                            put("propertyName", updatedProperty.propertyName)
+                            put("address", updatedProperty.address)
+                            put("propertyType", updatedProperty.propertyType)
+                            put("totalUnits", updatedProperty.totalUnits)
+                            put("defaultElectricityRatePaise", updatedProperty.defaultElectricityRatePaise)
+                            if (updatedProperty.floorCount != null) put("floorCount", updatedProperty.floorCount)
+                            if (updatedProperty.photoPath != null) put("photoPath", updatedProperty.photoPath)
+                            if (updatedProperty.notes != null) put("notes", updatedProperty.notes)
+                            put("active", updatedProperty.isActive)
+                        }
+                    )
+                }
+                syncPropertyRateToUnitsAndActiveTenancies(
+                    landlordId = landlordId,
+                    propertyId = propertyId,
+                    newRatePaise = amountPaise,
+                    now = now
+                )
+            } else {
+                val unit = db.propertyUnitDao().getUnit(landlordId, unitId)
+                if (unit != null && unit.electricityRatePaise != amountPaise) {
+                    val updatedUnit = unit.copy(electricityRatePaise = amountPaise, updatedAt = now)
+                    db.propertyUnitDao().upsertUnit(updatedUnit)
+                    enqueue(
+                        landlordId,
+                        "UNIT",
+                        updatedUnit.unitId,
+                        "UPDATE",
+                        JSONObject().apply {
+                            put("propertyId", updatedUnit.propertyId)
+                            put("unitName", updatedUnit.unitName)
+                            put("unitType", updatedUnit.unitType)
+                            put("monthlyRentPaise", updatedUnit.monthlyRentPaise)
+                            put("electricityRatePaise", updatedUnit.electricityRatePaise)
+                            put("meterApplicable", updatedUnit.meterApplicable)
+                            put("occupancyStatus", updatedUnit.occupancyStatus)
+                        }
+                    )
+                }
+                val activeTenancy = db.tenantTenancyDao().getActiveTenancyForUnit(landlordId, unitId)
+                if (activeTenancy != null && activeTenancy.electricityRatePaise != amountPaise) {
+                    val updatedTenancy = activeTenancy.copy(electricityRatePaise = amountPaise, updatedAt = now)
+                    db.tenantTenancyDao().upsertTenancy(updatedTenancy)
+                    enqueue(
+                        landlordId,
+                        "TENANCY",
+                        updatedTenancy.tenancyId,
+                        "UPDATE",
+                        JSONObject().apply {
+                            put("propertyId", updatedTenancy.propertyId)
+                            put("unitId", updatedTenancy.unitId)
+                            put("tenantId", updatedTenancy.tenantId)
+                            put("monthlyRentPaise", updatedTenancy.monthlyRentPaise)
+                            put("electricityRatePaise", updatedTenancy.electricityRatePaise)
+                            put("tenancyStatus", updatedTenancy.tenancyStatus)
+                        }
+                    )
+                }
             }
         }
         return Result.success(entity)
@@ -1986,13 +3317,15 @@ class RentBillBookRepository(
             periodStart = periodStart,
             existingReadings = existingReadings
         )
+        val property = db.propertyUnitDao().getProperty(landlordId, propertyId)
         val rates = db.electricityDao().getRateHistory(landlordId)
         val effectiveRate = BillingEngine.resolveEffectiveRatePaise(
             propertyId = propertyId,
             unitId = unitId,
             asOfDateIso = cleanDate,
             rateHistory = rates,
-            unitFallbackRatePaise = tenancy.electricityRatePaise
+            unitFallbackRatePaise = tenancy.electricityRatePaise,
+            propertyDefaultRatePaise = property?.defaultElectricityRatePaise ?: 0L
         )
 
         val calcRes = BillingEngine.calculateElectricity(previousReading, currentReading, effectiveRate, allowMeterReset)
@@ -2080,13 +3413,15 @@ class RentBillBookRepository(
         }
 
         val previousReading = getPreviousReadingForUnit(landlordId, unitId)
+        val property = db.propertyUnitDao().getProperty(landlordId, propertyId)
         val rates = db.electricityDao().getRateHistory(landlordId)
         val effectiveRate = BillingEngine.resolveEffectiveRatePaise(
             propertyId = propertyId,
             unitId = unitId,
             asOfDateIso = readingDate,
             rateHistory = rates,
-            unitFallbackRatePaise = tenancy.electricityRatePaise
+            unitFallbackRatePaise = tenancy.electricityRatePaise,
+            propertyDefaultRatePaise = property?.defaultElectricityRatePaise ?: 0L
         )
 
         val calcRes = BillingEngine.calculateElectricity(previousReading, currentReading, effectiveRate, allowMeterReset)
@@ -2195,13 +3530,15 @@ class RentBillBookRepository(
             return Result.failure(IllegalArgumentException("Please enter a valid reading date (YYYY-MM-DD)."))
         }
         val tenancy = db.tenantTenancyDao().getTenancy(landlordId, existing.tenancyId)
+        val property = db.propertyUnitDao().getProperty(landlordId, existing.propertyId)
         val rates = db.electricityDao().getRateHistory(landlordId)
         val effectiveRate = BillingEngine.resolveEffectiveRatePaise(
             propertyId = existing.propertyId,
             unitId = existing.unitId,
             asOfDateIso = cleanDate,
             rateHistory = rates,
-            unitFallbackRatePaise = tenancy?.electricityRatePaise ?: existing.ratePaise
+            unitFallbackRatePaise = tenancy?.electricityRatePaise ?: existing.ratePaise,
+            propertyDefaultRatePaise = property?.defaultElectricityRatePaise ?: 0L
         )
         val calcRes = BillingEngine.calculateElectricity(
             previousReading = existing.previousReading,
@@ -2254,20 +3591,34 @@ class RentBillBookRepository(
         return Result.success(updated)
     }
 
+    suspend fun getReadingDeleteImpact(landlordId: String, readingId: String): EntityDeleteImpact {
+        val existing = db.electricityDao().getReading(landlordId, readingId)
+        val photoCount = if (!existing?.photoDocumentId.isNullOrBlank()) 1 else 0
+        return EntityDeleteImpact(
+            entityName = existing?.let { "${it.previousReading} → ${it.currentReading}" } ?: "Meter Reading",
+            readingCount = 1,
+            documentCount = photoCount,
+            canPermanentlyDelete = true
+        )
+    }
+
     suspend fun deleteMeterReading(landlordId: String, readingId: String): Result<Unit> {
         val existing = db.electricityDao().getReading(landlordId, readingId)
             ?: return Result.failure(IllegalArgumentException("Meter reading not found."))
-        val linkedBill = findLinkedBillForReading(landlordId, existing)
-        if (linkedBill != null) {
-            val msg = if (linkedBill.totalPaidPaise > 0L) {
-                "Cannot delete reading because it is linked to bill ${linkedBill.billNumber} which already has payments."
-            } else {
-                "Cannot delete reading because it is linked to bill ${linkedBill.billNumber}. Delete the unpaid bill first."
+        val autoSync = securityManager.isAutoSyncEnabled()
+        val photoDocId = existing.photoDocumentId?.takeIf { it.isNotBlank() }
+
+        db.withTransaction {
+            db.electricityDao().deleteReading(landlordId, readingId)
+            if (photoDocId != null) {
+                db.documentNotificationSyncDao().deleteDocument(landlordId, photoDocId)
             }
-            return Result.failure(IllegalStateException(msg))
         }
-        db.electricityDao().deleteReading(landlordId, readingId)
-        enqueue(landlordId, "METER_READING", readingId, "DELETE", JSONObject())
+
+        if (photoDocId != null) {
+            enqueue(landlordId, "DOCUMENT", photoDocId, "DELETE", JSONObject(), triggerWorker = false)
+        }
+        enqueue(landlordId, "METER_READING", readingId, "DELETE", JSONObject(), triggerWorker = autoSync)
         logAudit(
             landlordId,
             "METER_READING",
@@ -2315,10 +3666,13 @@ class RentBillBookRepository(
             )
         }
 
-        val tenantBills = db.billingPaymentDao().getBillsForTenantAsc(landlordId, tenant.tenantId)
+        val tenancyBills = db.billingPaymentDao().getBillsForTenancyAsc(landlordId, tenancyId)
+        if (BillingEngine.hasOverlappingBillPeriod(tenancyBills, periodStart, periodEnd)) {
+            return Result.failure(IllegalStateException("A bill already exists overlapping ${DateUtils.formatStoredBillPeriodLabel(periodStart, periodEnd)} for ${unit.unitName}."))
+        }
         val allocations = db.billingPaymentDao().getAllocations(landlordId)
         val elecPaise = reading?.electricityAmountPaise ?: 0L
-        val draft = BillingEngine.draftBillForPeriod(tenancy, periodStart, periodEnd, elecPaise, tenantBills, allocations)
+        val draft = BillingEngine.draftBillForPeriod(tenancy, periodStart, periodEnd, elecPaise, tenancyBills, allocations)
 
         val allBillsCount = db.billingPaymentDao().getBills(landlordId).size + 1
         val year = periodStart.take(4).ifBlank { DateUtils.currentYear().toString() }
@@ -2465,6 +3819,316 @@ class RentBillBookRepository(
         return Result.success(bill)
     }
 
+    /**
+     * V2 Unified Workflow: Records electricity meter reading and generates the bill atomically
+     * inside a single Room transaction. Supports standard 1-month cycles as well as custom
+     * multi-month or partial-month billing periods (Start Date .. End Date).
+     * Never combines balances across other rooms occupied by the same tenant.
+     */
+    suspend fun recordReadingAndGenerateBill(
+        landlordId: String,
+        propertyId: String,
+        unitId: String,
+        tenancyId: String,
+        periodStart: String,
+        periodEnd: String,
+        previousReading: Long,
+        currentReading: Long,
+        readingDate: String,
+        rentAmountOverridePaise: Long? = null,
+        photoDocumentId: String? = null,
+        allowMeterReset: Boolean = false
+    ): Result<Pair<MeterReadingEntity, BillEntity>> {
+        val cleanStart = periodStart.trim()
+        val cleanEnd = periodEnd.trim()
+        val cleanReadingDate = readingDate.trim()
+        if (!isValidIsoDate(cleanStart) || !isValidIsoDate(cleanEnd)) {
+            return Result.failure(IllegalArgumentException("Please enter valid billing start and end dates (YYYY-MM-DD)."))
+        }
+        if (cleanEnd < cleanStart) {
+            return Result.failure(IllegalArgumentException("Billing end date cannot be earlier than start date."))
+        }
+        if (!isValidIsoDate(cleanReadingDate)) {
+            return Result.failure(IllegalArgumentException("Please enter a valid reading date (YYYY-MM-DD)."))
+        }
+
+        val tenancy = db.tenantTenancyDao().getTenancy(landlordId, tenancyId)
+            ?: return Result.failure(IllegalArgumentException("Tenancy not found."))
+        val unit = db.propertyUnitDao().getUnit(landlordId, unitId)
+            ?: return Result.failure(IllegalArgumentException("Unit not found."))
+        if (tenancy.unitId != unitId) {
+            return Result.failure(IllegalArgumentException("Selected room does not match tenancy."))
+        }
+        val property = db.propertyUnitDao().getProperty(landlordId, propertyId.ifBlank { tenancy.propertyId })
+
+        val existingTenancyBills = db.billingPaymentDao().getBillsForTenancyAsc(landlordId, tenancyId)
+        if (BillingEngine.hasOverlappingBillPeriod(existingTenancyBills, cleanStart, cleanEnd)) {
+            return Result.failure(
+                IllegalStateException("A bill already exists for ${unit.unitName} overlapping ${DateUtils.formatStoredBillPeriodLabel(cleanStart, cleanEnd)}.")
+            )
+        }
+
+        val rates = db.electricityDao().getRateHistory(landlordId)
+        val effectiveRate = BillingEngine.resolveEffectiveRatePaise(
+            propertyId = property?.propertyId ?: tenancy.propertyId,
+            unitId = unitId,
+            asOfDateIso = cleanReadingDate,
+            rateHistory = rates,
+            unitFallbackRatePaise = tenancy.electricityRatePaise,
+            propertyDefaultRatePaise = property?.defaultElectricityRatePaise ?: 0L
+        )
+        val elecCalcRes = BillingEngine.calculateElectricity(
+            previousReading = previousReading,
+            currentReading = currentReading,
+            ratePaise = effectiveRate,
+            allowMeterReset = allowMeterReset
+        )
+        if (elecCalcRes.isFailure) return Result.failure(elecCalcRes.exceptionOrNull()!!)
+        val elecCalc = elecCalcRes.getOrThrow()
+
+        val rentBreakdown = BillingEngine.calculateCustomPeriodRentPaise(
+            monthlyRentPaise = tenancy.monthlyRentPaise,
+            periodStart = cleanStart,
+            periodEnd = cleanEnd
+        )
+        val finalRentPaise = rentAmountOverridePaise ?: rentBreakdown.rentAmountPaise
+        if (finalRentPaise < 0L) {
+            return Result.failure(IllegalArgumentException("Rent amount cannot be negative."))
+        }
+
+        val allocations = db.billingPaymentDao().getAllocations(landlordId)
+        val draft = BillingEngine.draftBillForPeriod(
+            tenancy = tenancy,
+            periodStart = cleanStart,
+            periodEnd = cleanEnd,
+            electricityAmountPaise = elecCalc.amountPaise,
+            existingTenancyBills = existingTenancyBills,
+            allocations = allocations,
+            rentAmountOverridePaise = finalRentPaise
+        )
+
+        val now = System.currentTimeMillis()
+        val readingId = uuid("rdg")
+        val billId = uuid("bill")
+        val allBillsCount = db.billingPaymentDao().getBills(landlordId).size + 1
+        val year = cleanStart.take(4).ifBlank { DateUtils.currentYear().toString() }
+        val billNumber = "RBB-$year-${allBillsCount.toString().padStart(4, '0')}"
+        val billDate = DateUtils.todayIso()
+        val correctionStatus = if (currentReading < previousReading && allowMeterReset) "METER_RESET" else "NORMAL"
+
+        val reading = MeterReadingEntity(
+            readingId = readingId,
+            landlordId = landlordId,
+            propertyId = tenancy.propertyId,
+            unitId = unitId,
+            tenancyId = tenancyId,
+            previousReading = previousReading,
+            currentReading = currentReading,
+            unitsConsumed = elecCalc.unitsConsumed,
+            ratePaise = elecCalc.ratePaise,
+            electricityAmountPaise = elecCalc.amountPaise,
+            readingDate = cleanReadingDate,
+            photoDocumentId = photoDocumentId,
+            billId = billId,
+            createdAt = now,
+            correctionStatus = correctionStatus,
+            billingPeriodStart = cleanStart,
+            billingPeriodEnd = cleanEnd
+        )
+
+        val snapshotJson = JSONObject().apply {
+            put("rentPaise", draft.rentAmountPaise)
+            put("rentSummary", rentBreakdown.summaryLabel)
+            put("unitsConsumed", elecCalc.unitsConsumed)
+            put("ratePaise", elecCalc.ratePaise)
+            put("electricityPaise", draft.electricityAmountPaise)
+            put("previousOutstandingPaise", draft.previousOutstandingPaise)
+            put("previousReading", previousReading)
+            put("currentReading", currentReading)
+        }.toString()
+
+        val bill = BillEntity(
+            billId = billId,
+            landlordId = landlordId,
+            billNumber = billNumber,
+            propertyId = tenancy.propertyId,
+            unitId = unitId,
+            tenantId = tenancy.tenantId,
+            tenancyId = tenancyId,
+            billingPeriodStart = draft.billingPeriodStart,
+            billingPeriodEnd = draft.billingPeriodEnd,
+            billDate = billDate,
+            rentAmountPaise = draft.rentAmountPaise,
+            electricityAmountPaise = draft.electricityAmountPaise,
+            previousOutstandingPaise = draft.previousOutstandingPaise,
+            totalCurrentChargesPaise = draft.totalCurrentChargesPaise,
+            totalPayablePaise = draft.totalPayablePaise,
+            totalPaidPaise = 0L,
+            remainingAmountPaise = draft.totalPayablePaise,
+            status = if (draft.totalPayablePaise == 0L) "PAID" else "NOT_PAID",
+            calculationSnapshot = snapshotJson,
+            correctionVersion = 1,
+            createdAt = now,
+            updatedAt = now
+        )
+
+        val rentDescription = if (rentBreakdown.fullMonths == 1 && rentBreakdown.extraDays == 0) {
+            "Monthly Rent"
+        } else {
+            "Rent (${rentBreakdown.summaryLabel})"
+        }
+        val lineItems = buildList {
+            add(
+                BillLineItemEntity(
+                    lineItemId = uuid("li"),
+                    landlordId = landlordId,
+                    billId = billId,
+                    itemType = "RENT",
+                    description = rentDescription,
+                    quantity = maxOf(1L, rentBreakdown.fullMonths.toLong()),
+                    unitRatePaise = if (rentBreakdown.extraDays == 0 && rentBreakdown.fullMonths > 0) tenancy.monthlyRentPaise else draft.rentAmountPaise,
+                    amountPaise = draft.rentAmountPaise
+                )
+            )
+            add(
+                BillLineItemEntity(
+                    lineItemId = uuid("li"),
+                    landlordId = landlordId,
+                    billId = billId,
+                    itemType = "ELECTRICITY",
+                    description = "Electricity (${reading.unitsConsumed} Units × ${MoneyFormatter.formatRupees(reading.ratePaise)})",
+                    quantity = reading.unitsConsumed,
+                    unitRatePaise = reading.ratePaise,
+                    amountPaise = reading.electricityAmountPaise,
+                    referenceId = readingId
+                )
+            )
+            if (draft.previousOutstandingPaise > 0L) {
+                add(
+                    BillLineItemEntity(
+                        lineItemId = uuid("li"),
+                        landlordId = landlordId,
+                        billId = billId,
+                        itemType = "PREVIOUS_OUTSTANDING",
+                        description = "Previous Outstanding Balance",
+                        quantity = 1,
+                        unitRatePaise = draft.previousOutstandingPaise,
+                        amountPaise = draft.previousOutstandingPaise
+                    )
+                )
+            }
+        }
+
+        // Atomic Room write: reading + bill + line items together
+        db.withTransaction {
+            val recheckBills = db.billingPaymentDao().getBillsForTenancyAsc(landlordId, tenancyId)
+            if (BillingEngine.hasOverlappingBillPeriod(recheckBills, cleanStart, cleanEnd)) {
+                throw IllegalStateException("A bill already exists for ${unit.unitName} in this billing period.")
+            }
+            db.electricityDao().upsertReading(reading)
+            db.billingPaymentDao().upsertBill(bill)
+            db.billingPaymentDao().upsertLineItems(lineItems)
+        }
+
+        enqueue(
+            landlordId, "METER_READING", readingId, "CREATE",
+            JSONObject().apply {
+                put("propertyId", reading.propertyId)
+                put("unitId", reading.unitId)
+                put("tenancyId", reading.tenancyId)
+                put("previousReading", reading.previousReading)
+                put("currentReading", reading.currentReading)
+                put("unitsConsumed", reading.unitsConsumed)
+                put("ratePaise", reading.ratePaise)
+                put("electricityAmountPaise", reading.electricityAmountPaise)
+                put("readingDate", reading.readingDate)
+                if (photoDocumentId != null) put("photoDocumentId", photoDocumentId)
+                put("billId", billId)
+                put("billingPeriodStart", cleanStart)
+                put("billingPeriodEnd", cleanEnd)
+                put("correctionStatus", correctionStatus)
+            },
+            triggerWorker = false
+        )
+        enqueue(
+            landlordId, "BILL", billId, "CREATE",
+            JSONObject().apply {
+                put("billNumber", bill.billNumber)
+                put("propertyId", bill.propertyId)
+                put("unitId", bill.unitId)
+                put("tenantId", bill.tenantId)
+                put("tenancyId", bill.tenancyId)
+                put("billingPeriodStart", bill.billingPeriodStart)
+                put("billingPeriodEnd", bill.billingPeriodEnd)
+                put("billDate", bill.billDate)
+                put("rentAmountPaise", bill.rentAmountPaise)
+                put("electricityAmountPaise", bill.electricityAmountPaise)
+                put("previousOutstandingPaise", bill.previousOutstandingPaise)
+                put("totalCurrentChargesPaise", bill.totalCurrentChargesPaise)
+                put("totalPayablePaise", bill.totalPayablePaise)
+                put("totalPaidPaise", bill.totalPaidPaise)
+                put("remainingAmountPaise", bill.remainingAmountPaise)
+                put("status", bill.status)
+                put("calculationSnapshot", snapshotJson)
+                put("correctionVersion", bill.correctionVersion)
+            },
+            triggerWorker = false
+        )
+        lineItems.forEach { li ->
+            enqueue(
+                landlordId, "BILL_LINE_ITEM", li.lineItemId, "CREATE",
+                JSONObject().apply {
+                    put("billId", billId)
+                    put("itemType", li.itemType)
+                    put("description", li.description)
+                    put("quantity", li.quantity)
+                    put("unitRatePaise", li.unitRatePaise)
+                    put("amountPaise", li.amountPaise)
+                    if (li.referenceId != null) put("referenceId", li.referenceId)
+                },
+                triggerWorker = false
+            )
+        }
+        logAudit(landlordId, "BILL", billId, "CREATE_WITH_READING", newValues = snapshotJson)
+        reconcileAndProcessReminders(landlordId, emitDueNotifications = false)
+        return Result.success(reading to bill)
+    }
+
+    /**
+     * Generates separate monthly bills when the landlord explicitly supplies individual
+     * electricity readings for each month in a multi-month range (never fabricates readings).
+     */
+    suspend fun generateSeparateMonthlyBillsWithReadings(
+        landlordId: String,
+        propertyId: String,
+        unitId: String,
+        tenancyId: String,
+        entries: List<MonthlySplitReadingEntry>
+    ): Result<List<BillEntity>> {
+        if (entries.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Enter at least one monthly reading entry."))
+        }
+        val createdBills = mutableListOf<BillEntity>()
+        for (entry in entries.sortedBy { it.periodStart }) {
+            val res = recordReadingAndGenerateBill(
+                landlordId = landlordId,
+                propertyId = propertyId,
+                unitId = unitId,
+                tenancyId = tenancyId,
+                periodStart = entry.periodStart,
+                periodEnd = entry.periodEnd,
+                previousReading = entry.previousReading,
+                currentReading = entry.currentReading,
+                readingDate = entry.readingDate
+            )
+            if (res.isFailure) {
+                return Result.failure(res.exceptionOrNull()!!)
+            }
+            createdBills.add(res.getOrThrow().second)
+        }
+        return Result.success(createdBills)
+    }
+
     suspend fun generateIndividualBill(
         landlordId: String,
         tenancyId: String,
@@ -2577,6 +4241,66 @@ class RentBillBookRepository(
         if (payments.any { it.billId == billId && it.paymentId in activePaymentIds }) return true
         val allocations = db.billingPaymentDao().getAllocations(landlordId)
         return allocations.any { it.originalBillId == billId && it.paymentId in activePaymentIds }
+    }
+
+    suspend fun checkBillDeletion(landlordId: String, billId: String): BillDeleteCheckResult {
+        val payments = db.billingPaymentDao().getPayments(landlordId)
+            .filter { it.paymentStatus != "REVERSED" && it.paymentStatus != "REJECTED" }
+        val paymentsById = payments.associateBy { it.paymentId }
+        val receiptsByPayment = db.billingPaymentDao().getReceipts(landlordId).associateBy { it.paymentId }
+        val allocsForBill = db.billingPaymentDao().getAllocations(landlordId)
+            .filter { it.originalBillId == billId && it.paymentId in paymentsById }
+        val linkedByAlloc = allocsForBill.mapNotNull { alc ->
+            val p = paymentsById[alc.paymentId] ?: return@mapNotNull null
+            LinkedPaymentWarning(
+                payment = p,
+                receiptNumber = receiptsByPayment[p.paymentId]?.receiptNumber,
+                allocatedPaise = alc.allocatedAmountPaise
+            )
+        }
+        val directPayments = payments.filter { p ->
+            p.billId == billId && linkedByAlloc.none { it.payment.paymentId == p.paymentId }
+        }.map { p ->
+            LinkedPaymentWarning(
+                payment = p,
+                receiptNumber = receiptsByPayment[p.paymentId]?.receiptNumber,
+                allocatedPaise = p.amountPaise
+            )
+        }
+        val combined = linkedByAlloc + directPayments
+        return BillDeleteCheckResult(
+            canDeleteDirectly = combined.isEmpty(),
+            linkedPayments = combined
+        )
+    }
+
+    private suspend fun recalculateTenancyBillBalances(landlordId: String, tenancyId: String) {
+        if (tenancyId.isBlank()) return
+        val tenancyBills = db.billingPaymentDao().getBillsForTenancyAsc(landlordId, tenancyId)
+        if (tenancyBills.isEmpty()) return
+        val activePaymentIds = db.billingPaymentDao().getPayments(landlordId)
+            .filter { it.paymentStatus != "REVERSED" && it.paymentStatus != "REJECTED" }
+            .map { it.paymentId }
+            .toSet()
+        val validAllocs = db.billingPaymentDao().getAllocations(landlordId)
+            .filter { it.paymentId in activePaymentIds }
+        val now = System.currentTimeMillis()
+        val recalculated = BillingEngine.recalculateTenancyBills(tenancyBills, validAllocs, now)
+        recalculated.forEach { ub ->
+            db.billingPaymentDao().upsertBill(ub)
+            enqueue(
+                landlordId = landlordId,
+                entityType = "BILL",
+                entityId = ub.billId,
+                opType = "UPDATE",
+                payload = JSONObject().apply {
+                    put("totalPaidPaise", ub.totalPaidPaise)
+                    put("remainingAmountPaise", ub.remainingAmountPaise)
+                    put("status", ub.status)
+                },
+                triggerWorker = false
+            )
+        }
     }
 
     suspend fun correctUnpaidBill(
@@ -2718,46 +4442,113 @@ class RentBillBookRepository(
         return Result.success(updated)
     }
 
-    suspend fun deleteUnpaidBill(landlordId: String, billId: String): Result<Unit> {
+    suspend fun getBillDeleteImpact(landlordId: String, billId: String): EntityDeleteImpact {
+        val bill = db.billingPaymentDao().getBill(landlordId, billId)
+        val allAllocs = db.billingPaymentDao().getAllocations(landlordId)
+        val billAllocs = allAllocs.filter { it.originalBillId == billId }
+        val allocPaymentIds = billAllocs.map { it.paymentId }.toSet()
+        val linkedPayments = db.billingPaymentDao().getPayments(landlordId)
+            .filter { it.billId == billId || it.paymentId in allocPaymentIds }
+        val paymentIds = linkedPayments.map { it.paymentId }.toSet()
+        val docs = db.documentNotificationSyncDao().getDocuments(landlordId)
+            .filter { it.billId == billId || it.paymentId in paymentIds }
+        return EntityDeleteImpact(
+            entityName = bill?.billNumber ?: "Bill",
+            billCount = 1,
+            paymentCount = linkedPayments.size,
+            allocationCount = billAllocs.size,
+            documentCount = docs.size,
+            canPermanentlyDelete = true
+        )
+    }
+
+    suspend fun deleteBillCascade(landlordId: String, billId: String): Result<Unit> {
         val bill = db.billingPaymentDao().getBill(landlordId, billId)
             ?: return Result.failure(IllegalArgumentException("Bill not found."))
-        if (bill.totalPaidPaise > 0L || hasActivePaymentsForBill(landlordId, billId)) {
-            return Result.failure(
-                IllegalStateException("Cannot delete bill ${bill.billNumber} because payment(s) have already been recorded against it.")
-            )
+        val autoSync = securityManager.isAutoSyncEnabled()
+
+        val readings = db.electricityDao().getMeterReadings(landlordId).filter { it.billId == billId }
+        val lineItems = db.billingPaymentDao().getLineItemsForBill(landlordId, billId)
+        val allAllocs = db.billingPaymentDao().getAllocations(landlordId)
+        val allocsForBill = allAllocs.filter { it.originalBillId == billId }
+        val allocPaymentIds = allocsForBill.map { it.paymentId }.toSet()
+        val linkedPayments = db.billingPaymentDao().getPayments(landlordId)
+            .filter { it.billId == billId || it.paymentId in allocPaymentIds }
+        val paymentIds = linkedPayments.map { it.paymentId }.toSet()
+        val extraAllocsForLinkedPayments = allAllocs.filter { it.paymentId in paymentIds && it.originalBillId != billId }
+        val allDeletedAllocs = (allocsForBill + extraAllocsForLinkedPayments).distinctBy { it.allocationId }
+        val receipts = db.billingPaymentDao().getReceipts(landlordId)
+            .filter { it.billId == billId || it.paymentId in paymentIds }
+        val documents = db.documentNotificationSyncDao().getDocuments(landlordId)
+            .filter { it.billId == billId || it.paymentId in paymentIds }
+        val notifications = db.documentNotificationSyncDao().getNotifications(landlordId)
+            .filter {
+                it.billId == billId || it.paymentId in paymentIds ||
+                    it.relatedEntityId == billId || it.relatedEntityId in paymentIds
+            }
+        val affectedTenancyIds = buildSet {
+            if (bill.tenancyId.isNotBlank()) add(bill.tenancyId)
+            extraAllocsForLinkedPayments.forEach { alc ->
+                db.billingPaymentDao().getBill(landlordId, alc.originalBillId)?.tenancyId
+                    ?.takeIf { it.isNotBlank() }?.let { add(it) }
+            }
         }
 
-        // Unlink any meter reading tied to this bill so the reading can be edited/re-billed safely
-        val readings = db.electricityDao().getMeterReadings(landlordId).filter { it.billId == billId }
+        db.withTransaction {
+            readings.forEach { reading ->
+                db.electricityDao().upsertReading(reading.copy(billId = null))
+            }
+            allDeletedAllocs.forEach { db.billingPaymentDao().deleteAllocationsForPayment(landlordId, it.paymentId) }
+            db.billingPaymentDao().deleteAllocationsForBill(landlordId, billId)
+            receipts.forEach { db.billingPaymentDao().deleteReceipt(landlordId, it.receiptId) }
+            linkedPayments.forEach { db.billingPaymentDao().deletePayment(landlordId, it.paymentId) }
+            documents.forEach { db.documentNotificationSyncDao().deleteDocument(landlordId, it.documentId) }
+            notifications.forEach { db.documentNotificationSyncDao().deleteNotification(landlordId, it.notificationId) }
+            db.billingPaymentDao().deleteLineItemsForBill(landlordId, billId)
+            db.billingPaymentDao().deleteBill(landlordId, billId)
+        }
+
+        linkedPayments.forEach { NotificationHelper.cancelPaymentNotification(context, it.paymentId) }
+
         readings.forEach { reading ->
-            db.electricityDao().upsertReading(reading.copy(billId = null))
             enqueue(
                 landlordId,
                 "METER_READING",
                 reading.readingId,
                 "UPDATE",
-                JSONObject().apply { put("clearBillId", true) }
+                JSONObject().apply { put("clearBillId", true) },
+                triggerWorker = false
             )
         }
+        allDeletedAllocs.forEach { enqueue(landlordId, "PAYMENT_ALLOCATION", it.allocationId, "DELETE", JSONObject(), triggerWorker = false) }
+        receipts.forEach { enqueue(landlordId, "RECEIPT", it.receiptId, "DELETE", JSONObject(), triggerWorker = false) }
+        linkedPayments.forEach { enqueue(landlordId, "PAYMENT", it.paymentId, "DELETE", JSONObject(), triggerWorker = false) }
+        documents.forEach { enqueue(landlordId, "DOCUMENT", it.documentId, "DELETE", JSONObject(), triggerWorker = false) }
+        notifications.forEach { enqueue(landlordId, "NOTIFICATION", it.notificationId, "DELETE", JSONObject(), triggerWorker = false) }
+        lineItems.forEach { enqueue(landlordId, "BILL_LINE_ITEM", it.lineItemId, "DELETE", JSONObject(), triggerWorker = false) }
+        enqueue(landlordId, "BILL", billId, "DELETE", JSONObject(), triggerWorker = false)
 
-        val lineItems = db.billingPaymentDao().getLineItemsForBill(landlordId, billId)
-        db.billingPaymentDao().deleteLineItemsForBill(landlordId, billId)
-        lineItems.forEach { li ->
-            enqueue(landlordId, "BILL_LINE_ITEM", li.lineItemId, "DELETE", JSONObject())
+        affectedTenancyIds.forEach { tid ->
+            recalculateTenancyBillBalances(landlordId, tid)
+        }
+        if (autoSync) {
+            SyncWorker.enqueueNow(context, landlordId)
         }
 
-        db.billingPaymentDao().deleteBill(landlordId, billId)
-        enqueue(landlordId, "BILL", billId, "DELETE", JSONObject())
         logAudit(
             landlordId,
             "BILL",
             billId,
             "DELETE",
-            previousValues = "{\"billNumber\":\"${bill.billNumber}\",\"totalPayablePaise\":${bill.totalPayablePaise}}",
+            previousValues = "{\"billNumber\":\"${bill.billNumber}\",\"totalPayablePaise\":${bill.totalPayablePaise},\"deletedPayments\":${linkedPayments.size}}",
             newValues = "{\"deleted\":true}"
         )
         reconcileAndProcessReminders(landlordId, emitDueNotifications = false)
         return Result.success(Unit)
+    }
+
+    suspend fun deleteUnpaidBill(landlordId: String, billId: String): Result<Unit> {
+        return deleteBillCascade(landlordId, billId)
     }
 
     // --- 6. PAYMENTS, ALLOCATION & RECEIPTS ---
@@ -2783,13 +4574,23 @@ class RentBillBookRepository(
         val tenant = db.tenantTenancyDao().getTenant(landlordId, bill.tenantId)
             ?: return Result.failure(IllegalArgumentException("Tenant not found."))
         val unit = db.propertyUnitDao().getUnit(landlordId, bill.unitId)
-        val tenantBills = db.billingPaymentDao().getBillsForTenantAsc(landlordId, bill.tenantId)
+        // V2 CRITICAL: Scope payment allocation strictly to this room/tenancy's bills (never combine rooms!)
+        val tenancyBills = if (bill.tenancyId.isNotBlank()) {
+            db.billingPaymentDao().getBillsForTenancyAsc(landlordId, bill.tenancyId)
+        } else {
+            db.billingPaymentDao().getBillsForTenantAsc(landlordId, bill.tenantId).filter { it.unitId == bill.unitId }
+        }
+        val activePaymentIds = db.billingPaymentDao().getPayments(landlordId)
+            .filter { it.paymentStatus != "REVERSED" && it.paymentStatus != "REJECTED" }
+            .map { it.paymentId }
+            .toSet()
         val existingAllocations = db.billingPaymentDao().getAllocations(landlordId)
+            .filter { it.paymentId in activePaymentIds }
         val now = System.currentTimeMillis()
 
         val allocResult = BillingEngine.allocatePaymentOldestFirst(
             paymentAmountPaise = amountPaise,
-            tenantBills = tenantBills,
+            tenantBills = tenancyBills,
             existingAllocations = existingAllocations,
             nowMs = now
         )
@@ -2944,27 +4745,95 @@ class RentBillBookRepository(
         return Result.success(payment to receipt)
     }
 
+    suspend fun updatePaymentDetails(
+        landlordId: String,
+        paymentId: String,
+        paymentDate: String,
+        paymentMethod: String,
+        notes: String?
+    ): Result<PaymentEntity> {
+        val payment = db.billingPaymentDao().getPayment(landlordId, paymentId)
+            ?: return Result.failure(IllegalArgumentException("Payment not found."))
+        if (payment.paymentStatus == "REVERSED") {
+            return Result.failure(IllegalStateException("Reversed payments cannot be edited."))
+        }
+        val cleanDate = paymentDate.trim()
+        if (!isValidIsoDate(cleanDate)) {
+            return Result.failure(IllegalArgumentException("Please enter a valid payment date (YYYY-MM-DD)."))
+        }
+        val cleanNotes = notes?.trim()?.ifBlank { null }
+        val updated = payment.copy(
+            paymentDate = cleanDate,
+            paymentMethod = paymentMethod.ifBlank { payment.paymentMethod },
+            notes = cleanNotes
+        )
+        db.billingPaymentDao().upsertPayment(updated)
+        enqueue(
+            landlordId,
+            "PAYMENT",
+            paymentId,
+            "UPDATE",
+            JSONObject().apply {
+                put("paymentDate", updated.paymentDate)
+                put("paymentMethod", updated.paymentMethod)
+                if (updated.notes != null) put("notes", updated.notes)
+            }
+        )
+        logAudit(
+            landlordId,
+            "PAYMENT",
+            paymentId,
+            "UPDATE",
+            previousValues = "{\"date\":\"${payment.paymentDate}\",\"method\":\"${payment.paymentMethod}\"}",
+            newValues = "{\"date\":\"${updated.paymentDate}\",\"method\":\"${updated.paymentMethod}\"}"
+        )
+        return Result.success(updated)
+    }
+
     suspend fun reversePayment(landlordId: String, paymentId: String, reason: String): Result<Unit> {
         val payment = db.billingPaymentDao().getPayment(landlordId, paymentId)
             ?: return Result.failure(IllegalArgumentException("Payment not found."))
         if (payment.paymentStatus == "REVERSED") {
             return Result.failure(IllegalStateException("Payment is already reversed."))
         }
+        val cleanReason = reason.trim().ifBlank { "Payment reversed by landlord" }
         val updated = payment.copy(
             paymentStatus = "REVERSED",
-            notes = listOfNotNull(payment.notes, "Reversed: $reason").joinToString(" | ")
+            notes = listOfNotNull(payment.notes, "Reversed: $cleanReason").joinToString(" | ")
         )
-        db.billingPaymentDao().upsertPayment(updated)
+        val allocationsToRemove = db.billingPaymentDao().getAllocationsForPayment(landlordId, paymentId)
+        val affectedBillIds = (allocationsToRemove.map { it.originalBillId } + payment.billId).distinct()
+        val affectedTenancyIds = affectedBillIds.mapNotNull { bid ->
+            db.billingPaymentDao().getBill(landlordId, bid)?.tenancyId?.takeIf { it.isNotBlank() }
+        }.distinct()
+
+        db.withTransaction {
+            db.billingPaymentDao().upsertPayment(updated)
+            db.billingPaymentDao().deleteAllocationsForPayment(landlordId, paymentId)
+            val receipt = db.billingPaymentDao().getReceiptForPayment(landlordId, paymentId)
+            if (receipt != null) {
+                db.billingPaymentDao().upsertReceipt(receipt.copy(status = "VOIDED"))
+            }
+        }
+
+        // Enqueue allocation deletions & receipt voiding
+        allocationsToRemove.forEach { alc ->
+            enqueue(landlordId, "PAYMENT_ALLOCATION", alc.allocationId, "DELETE", JSONObject(), triggerWorker = false)
+        }
         val receipt = db.billingPaymentDao().getReceiptForPayment(landlordId, paymentId)
         if (receipt != null) {
-            db.billingPaymentDao().upsertReceipt(receipt.copy(status = "VOIDED"))
-            enqueue(landlordId, "RECEIPT", receipt.receiptId, "UPDATE", JSONObject().apply { put("status", "VOIDED") })
+            enqueue(landlordId, "RECEIPT", receipt.receiptId, "UPDATE", JSONObject().apply { put("status", "VOIDED") }, triggerWorker = false)
         }
+        // Recalculate all bills in the affected tenancy(s) so balances immediately reflect reversal
+        affectedTenancyIds.forEach { tid ->
+            recalculateTenancyBillBalances(landlordId, tid)
+        }
+
         // Reversed payments must not remain represented as successful payment receipts
         val payNotifId = NotificationContract.paymentNotificationId(paymentId)
         if (db.documentNotificationSyncDao().getNotification(landlordId, payNotifId) != null) {
             db.documentNotificationSyncDao().deleteNotification(landlordId, payNotifId)
-            enqueue(landlordId, "NOTIFICATION", payNotifId, "DELETE", JSONObject())
+            enqueue(landlordId, "NOTIFICATION", payNotifId, "DELETE", JSONObject(), triggerWorker = false)
         }
         NotificationHelper.cancelPaymentNotification(context, paymentId)
         enqueue(
@@ -2977,7 +4846,14 @@ class RentBillBookRepository(
                 if (updated.notes != null) put("notes", updated.notes)
             }
         )
-        logAudit(landlordId, "PAYMENT", paymentId, "REVERSAL", previousValues = "{\"status\":\"${payment.paymentStatus}\"}", newValues = "{\"status\":\"REVERSED\",\"reason\":\"$reason\"}")
+        logAudit(
+            landlordId,
+            "PAYMENT",
+            paymentId,
+            "REVERSAL",
+            previousValues = "{\"status\":\"${payment.paymentStatus}\",\"removedAllocations\":${allocationsToRemove.size}}",
+            newValues = "{\"status\":\"REVERSED\",\"reason\":\"$cleanReason\"}"
+        )
         reconcileAndProcessReminders(landlordId, emitDueNotifications = false)
         return Result.success(Unit)
     }
@@ -3210,8 +5086,10 @@ class RentBillBookRepository(
             props.put(JSONObject().apply {
                 put("propertyId", p.propertyId); put("propertyName", p.propertyName); put("address", p.address)
                 put("propertyType", p.propertyType); put("totalUnits", p.totalUnits)
+                put("defaultElectricityRatePaise", p.defaultElectricityRatePaise)
                 if (p.floorCount != null) put("floorCount", p.floorCount)
-                if (p.notes != null) put("notes", p.notes); put("createdAt", p.createdAt); put("updatedAt", p.updatedAt)
+                if (p.notes != null) put("notes", p.notes); put("isActive", p.isActive)
+                put("createdAt", p.createdAt); put("updatedAt", p.updatedAt)
             })
         }
         root.put("properties", props)
@@ -3224,7 +5102,7 @@ class RentBillBookRepository(
                 put("monthlyRentPaise", u.monthlyRentPaise); put("electricityRatePaise", u.electricityRatePaise)
                 put("meterApplicable", u.meterApplicable); if (u.meterNumber != null) put("meterNumber", u.meterNumber)
                 put("occupancyStatus", u.occupancyStatus); if (u.notes != null) put("notes", u.notes)
-                put("createdAt", u.createdAt); put("updatedAt", u.updatedAt)
+                put("isActive", u.isActive); put("createdAt", u.createdAt); put("updatedAt", u.updatedAt)
             })
         }
         root.put("units", units)
@@ -3234,7 +5112,8 @@ class RentBillBookRepository(
             tenants.put(JSONObject().apply {
                 put("tenantId", t.tenantId); put("fullName", t.fullName); put("mobileNumber", t.mobileNumber)
                 put("tenantType", t.tenantType); put("memberCount", t.memberCount)
-                if (t.notes != null) put("notes", t.notes); put("createdAt", t.createdAt); put("updatedAt", t.updatedAt)
+                if (t.notes != null) put("notes", t.notes); put("isActive", t.isActive)
+                put("createdAt", t.createdAt); put("updatedAt", t.updatedAt)
             })
         }
         root.put("tenants", tenants)
@@ -3457,17 +5336,20 @@ class RentBillBookRepository(
                         propertyType = p.optString("propertyType", "Residential Building"),
                         totalUnits = p.optInt("totalUnits", 0),
                         floorCount = if (p.has("floorCount") && !p.isNull("floorCount")) p.getInt("floorCount") else null,
+                        defaultElectricityRatePaise = maxOf(0L, p.optLong("defaultElectricityRatePaise", 0L)),
                         notes = p.optString("notes").ifBlank { null },
                         createdAt = p.optLong("createdAt", System.currentTimeMillis()),
-                        updatedAt = p.optLong("updatedAt", System.currentTimeMillis())
+                        updatedAt = p.optLong("updatedAt", System.currentTimeMillis()),
+                        isActive = p.optBoolean("isActive", true)
                     )
                     db.propertyUnitDao().upsertProperty(entity)
                     enqueue(landlordId, "PROPERTY", id, "CREATE", JSONObject().apply {
                         put("propertyName", entity.propertyName); put("address", entity.address)
                         put("propertyType", entity.propertyType); put("totalUnits", entity.totalUnits)
+                        put("defaultElectricityRatePaise", entity.defaultElectricityRatePaise)
                         if (entity.floorCount != null) put("floorCount", entity.floorCount)
                         if (entity.notes != null) put("notes", entity.notes)
-                        put("isActive", entity.isActive)
+                        put("active", entity.isActive)
                     })
                     restoredProps++
                     restoredCount++
@@ -3633,14 +5515,16 @@ class RentBillBookRepository(
             }
 
             val paymentsArr = root.optJSONArray("payments") ?: JSONArray()
-            val tenantsWithRestoredPayments = HashSet<String>()
+            val unitsWithRestoredPayments = HashSet<String>()
+            val billsWithRestoredPayments = HashSet<String>()
             for (i in 0 until paymentsArr.length()) {
                 val pObj = paymentsArr.getJSONObject(i)
                 val pStatus = pObj.optString("paymentStatus", "ACCEPTED")
                 if (!pStatus.equals("REVERSED", ignoreCase = true) &&
                     !pStatus.equals("REJECTED", ignoreCase = true)
                 ) {
-                    tenantsWithRestoredPayments.add(pObj.getString("tenantId"))
+                    unitsWithRestoredPayments.add(pObj.optString("unitId"))
+                    billsWithRestoredPayments.add(pObj.optString("billId"))
                 }
             }
 
@@ -3675,7 +5559,7 @@ class RentBillBookRepository(
                         updatedAt = b.optLong("updatedAt", System.currentTimeMillis())
                     )
                     db.billingPaymentDao().upsertBill(entity)
-                    val replayPaymentsOnCloud = entity.tenantId in tenantsWithRestoredPayments
+                    val replayPaymentsOnCloud = entity.unitId in unitsWithRestoredPayments || entity.billId in billsWithRestoredPayments
                     val cloudInitialPaid = if (replayPaymentsOnCloud) 0L else entity.totalPaidPaise
                     val cloudInitialRemaining = if (replayPaymentsOnCloud) entity.totalPayablePaise else entity.remainingAmountPaise
                     val cloudInitialStatus = if (replayPaymentsOnCloud) "NOT_PAID" else entity.status

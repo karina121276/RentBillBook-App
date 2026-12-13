@@ -41,7 +41,9 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MeetingRoom
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Person
@@ -116,9 +118,14 @@ import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbMenuRow
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbOutlinedButton
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbPrimaryButton
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RbbTopBar
+import com.thecorporatedeveloper.rentbillbook.core.common.WhatsAppPdfShareResult
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.EntityDeleteArchiveDialog
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.RentBillBookLogo
 import com.thecorporatedeveloper.rentbillbook.core.designsystem.StatusPill
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.WhatsAppFallbackPayload
+import com.thecorporatedeveloper.rentbillbook.core.designsystem.WhatsAppShareFallbackDialog
 import com.thecorporatedeveloper.rentbillbook.core.pdf.PdfExportService
+import com.thecorporatedeveloper.rentbillbook.domain.model.EntityDeleteImpact
 import com.thecorporatedeveloper.rentbillbook.domain.model.PaymentMethod
 import com.thecorporatedeveloper.rentbillbook.feature.main.RentBillBookUiState
 import com.thecorporatedeveloper.rentbillbook.feature.main.RentBillBookViewModel
@@ -172,8 +179,8 @@ fun RecordPaymentScreen(
     val unitsById = remember(state.units) { state.units.associateBy { it.unitId } }
     val propsById = remember(state.properties) { state.properties.associateBy { it.propertyId } }
     val tenantsById = remember(state.tenants) { state.tenants.associateBy { it.tenantId } }
-    val activeTenancyByTenant = remember(state.tenancies) {
-        state.tenancies.filter { it.tenancyStatus == "ACTIVE" }.associateBy { it.tenantId }
+    val activeTenanciesByTenant = remember(state.tenancies) {
+        state.tenancies.filter { it.tenancyStatus == "ACTIVE" }.groupBy { it.tenantId }
     }
 
     var selectedTenantId by remember(preselectedTenantId, isSharedOcrMode) {
@@ -657,9 +664,9 @@ fun RecordPaymentScreen(
             if (isSharedOcrMode || (preselectedBillId.isNullOrBlank() && preselectedTenantId.isNullOrBlank())) {
                 val chosenTenant = selectedTenantId.takeIf { it.isNotBlank() }?.let { tenantsById[it] }
                     ?: selectedBill?.let { tenantsById[it.tenantId] }
-                val chosenTenancy = chosenTenant?.let { activeTenancyByTenant[it.tenantId] }
-                val chosenUnit = chosenTenancy?.let { unitsById[it.unitId] }
-                val chosenProp = chosenTenancy?.let { propsById[it.propertyId] }
+                val chosenTenancies = chosenTenant?.let { activeTenanciesByTenant[it.tenantId].orEmpty() }.orEmpty()
+                val chosenRoomNames = chosenTenancies.mapNotNull { unitsById[it.unitId]?.unitName }.distinct().joinToString(", ").ifBlank { null }
+                val chosenPropNames = chosenTenancies.mapNotNull { propsById[it.propertyId]?.propertyName }.distinct().joinToString(", ").ifBlank { null }
 
                 Box {
                     RbbCard(
@@ -690,8 +697,8 @@ fun RecordPaymentScreen(
                                 Text(
                                     text = if (chosenTenant != null) {
                                         listOfNotNull(
-                                            chosenUnit?.unitName,
-                                            chosenProp?.propertyName,
+                                            chosenRoomNames,
+                                            chosenPropNames,
                                             chosenTenant.mobileNumber.takeIf { it.isNotBlank() }
                                         ).joinToString(" • ").ifBlank { "Selected tenant" }
                                     } else {
@@ -717,7 +724,11 @@ fun RecordPaymentScreen(
                         )
                         selectableTenants.forEach { t ->
                             val tUnpaidCount = allUnpaidBills.count { it.tenantId == t.tenantId }
-                            val tUnit = activeTenancyByTenant[t.tenantId]?.let { unitsById[it.unitId]?.unitName }
+                            val tUnit = activeTenanciesByTenant[t.tenantId].orEmpty()
+                                .mapNotNull { unitsById[it.unitId]?.unitName }
+                                .distinct()
+                                .joinToString(", ")
+                                .ifBlank { null }
                             DropdownMenuItem(
                                 text = {
                                     Text(
@@ -917,17 +928,6 @@ fun RecordPaymentScreen(
                         color = StatusOrange
                     )
                 }
-
-                Spacer(Modifier.height(14.dp))
-                RbbFormField(
-                    label = "Reference No. / UTR (Optional)",
-                    value = referenceNo,
-                    onValueChange = { referenceNo = it; errorText = null },
-                    placeholder = "e.g. UPI432198765432",
-                    imeAction = ImeAction.Next,
-                    keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Next) }),
-                    testTag = "payment_ref_input"
-                )
 
                 Spacer(Modifier.height(14.dp))
                 RbbFormField(
@@ -1173,14 +1173,22 @@ fun PaymentDetailsScreen(
     viewModel: RentBillBookViewModel,
     onBack: () -> Unit,
     onViewReceipt: () -> Unit,
-    onOpenProofs: () -> Unit
+    onOpenProofs: () -> Unit,
+    onEditTenant: (String) -> Unit = {}
 ) {
+    val context = LocalContext.current
     val payment = state.payments.firstOrNull { it.paymentId == paymentId }
+    val receipt = state.receipts.firstOrNull { it.paymentId == paymentId }
     val bill = payment?.let { p -> state.bills.firstOrNull { it.billId == p.billId } }
     val unit = payment?.let { p -> state.units.firstOrNull { it.unitId == p.unitId } }
     val tenant = payment?.let { p -> state.tenants.firstOrNull { it.tenantId == p.tenantId } }
     val proofCount = state.documents.count { it.paymentId == paymentId }
+    val autoSyncEnabled = state.securityPrefs.autoSyncEnabled
     var showReverseDialog by remember { mutableStateOf(false) }
+    var showEditPaymentDialog by remember { mutableStateOf(false) }
+    var paymentDeleteImpact by remember { mutableStateOf<EntityDeleteImpact?>(null) }
+    var isDeletingPayment by remember { mutableStateOf(false) }
+    var whatsAppFallback by remember { mutableStateOf<WhatsAppFallbackPayload?>(null) }
 
     Scaffold(
         containerColor = ScreenBackground,
@@ -1189,12 +1197,30 @@ fun PaymentDetailsScreen(
                 title = stringResource(R.string.payment_details_title),
                 onBack = onBack,
                 actions = {
-                    if (payment != null && payment.paymentStatus != "REVERSED") {
+                    if (payment != null) {
+                        if (payment.paymentStatus != "REVERSED") {
+                            IconButton(
+                                onClick = { showEditPaymentDialog = true },
+                                modifier = Modifier.testTag("edit_payment_btn")
+                            ) {
+                                Icon(Icons.Filled.Edit, contentDescription = stringResource(R.string.action_edit_payment), tint = NavyPrimary)
+                            }
+                            IconButton(
+                                onClick = { showReverseDialog = true },
+                                modifier = Modifier.testTag("reverse_payment_btn")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Reverse payment", tint = StatusOrange)
+                            }
+                        }
                         IconButton(
-                            onClick = { showReverseDialog = true },
-                            modifier = Modifier.testTag("reverse_payment_btn")
+                            onClick = {
+                                viewModel.getPaymentDeleteImpact(payment.paymentId) { impact ->
+                                    paymentDeleteImpact = impact
+                                }
+                            },
+                            modifier = Modifier.testTag("delete_payment_btn")
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Reverse payment", tint = StatusRed)
+                            Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_delete_payment), tint = StatusRed)
                         }
                     }
                 }
@@ -1208,7 +1234,7 @@ fun PaymentDetailsScreen(
             return@Scaffold
         }
 
-        val isPendingSync = payment.syncStatus != "SYNCED" && payment.paymentStatus != "REVERSED"
+        val isPendingSync = autoSyncEnabled && payment.syncStatus != "SYNCED" && payment.paymentStatus != "REVERSED"
         val isReversed = payment.paymentStatus == "REVERSED"
 
         LazyColumn(
@@ -1222,7 +1248,8 @@ fun PaymentDetailsScreen(
                 val (bannerBg, bannerFg, bannerTitle, bannerSub) = when {
                     isReversed -> Quad4(SoftRedSurface, StatusRed, "Payment Reversed", "This payment was reversed and balances were restored.")
                     isPendingSync -> Quad4(SoftOrangeSurface, StatusOrange, "Pending Cloud Sync", "Saved locally on this device. Receipt is provisional until synced.")
-                    else -> Quad4(SoftGreenSurface, StatusGreen, "Payment Received", "Confirmed and synced with RentBillBook Cloud.")
+                    autoSyncEnabled -> Quad4(SoftGreenSurface, StatusGreen, "Payment Received", "Confirmed and synced with RentBillBook Cloud.")
+                    else -> Quad4(SoftGreenSurface, StatusGreen, "Payment Received", stringResource(R.string.payment_saved_locally_subtitle))
                 }
                 RbbCard(containerColor = bannerBg) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1277,7 +1304,9 @@ fun PaymentDetailsScreen(
                     if (!payment.notes.isNullOrBlank()) {
                         RbbKeyValueRow("Notes", payment.notes)
                     }
-                    RbbKeyValueRow("Sync Status", payment.syncStatus.replace("_", " "))
+                    if (autoSyncEnabled) {
+                        RbbKeyValueRow("Sync Status", payment.syncStatus.replace("_", " "))
+                    }
                 }
             }
 
@@ -1294,14 +1323,57 @@ fun PaymentDetailsScreen(
             }
 
             item {
-                RbbOutlinedButton(
-                    text = "View Receipt",
-                    icon = Icons.Filled.Receipt,
-                    onClick = onViewReceipt,
-                    testTag = "view_receipt_btn"
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (receipt != null && !isReversed) {
+                        RbbPrimaryButton(
+                            text = stringResource(R.string.action_share_via_whatsapp),
+                            icon = Icons.AutoMirrored.Filled.Chat,
+                            containerColor = StatusGreen,
+                            onClick = {
+                                viewModel.sharePaymentDirectWhatsApp(context, payment, receipt) { result, pdfFile, message, tId ->
+                                    if (result !is WhatsAppPdfShareResult.LaunchedDirect) {
+                                        whatsAppFallback = WhatsAppFallbackPayload(
+                                            result = result,
+                                            pdfFile = pdfFile,
+                                            message = message,
+                                            tenantId = tId,
+                                            rawMobile = tenant?.mobileNumber,
+                                            shareTitle = pdfFile.name
+                                        )
+                                    }
+                                }
+                            },
+                            testTag = "payment_details_share_whatsapp_btn"
+                        )
+                    }
+                    RbbOutlinedButton(
+                        text = stringResource(R.string.action_view_receipt),
+                        icon = Icons.Filled.Receipt,
+                        onClick = onViewReceipt,
+                        testTag = "view_receipt_btn"
+                    )
+                }
             }
         }
+    }
+
+    if (showEditPaymentDialog && payment != null) {
+        EditPaymentDialog(
+            initialDate = payment.paymentDate,
+            initialMethod = payment.paymentMethod,
+            initialNotes = payment.notes.orEmpty(),
+            onDismiss = { showEditPaymentDialog = false },
+            onSave = { newDate, newMethod, newNotes ->
+                viewModel.updatePaymentDetails(payment.paymentId, newDate, newMethod, newNotes) { res ->
+                    res.onSuccess {
+                        showEditPaymentDialog = false
+                        viewModel.showMessage("Payment details updated.")
+                    }.onFailure { err ->
+                        viewModel.showMessage(err.message ?: "Update failed")
+                    }
+                }
+            }
+        )
     }
 
     if (showReverseDialog && payment != null) {
@@ -1319,6 +1391,108 @@ fun PaymentDetailsScreen(
             }
         )
     }
+
+    if (paymentDeleteImpact != null && payment != null) {
+        EntityDeleteArchiveDialog(
+            entityLabel = stringResource(R.string.label_payment),
+            impact = paymentDeleteImpact!!,
+            isProcessing = isDeletingPayment,
+            onConfirm = {
+                if (isDeletingPayment) return@EntityDeleteArchiveDialog
+                isDeletingPayment = true
+                viewModel.deletePaymentCascade(payment.paymentId) { res ->
+                    isDeletingPayment = false
+                    res.onSuccess {
+                        paymentDeleteImpact = null
+                        viewModel.showMessage(context.getString(R.string.msg_payment_deleted, payment.paymentNumber))
+                        onBack()
+                    }.onFailure { err ->
+                        paymentDeleteImpact = null
+                        viewModel.showMessage(err.message ?: context.getString(R.string.msg_payment_delete_failed))
+                    }
+                }
+            },
+            onDismiss = { if (!isDeletingPayment) paymentDeleteImpact = null }
+        )
+    }
+
+    if (whatsAppFallback != null) {
+        WhatsAppShareFallbackDialog(
+            payload = whatsAppFallback!!,
+            context = context,
+            onEditTenant = onEditTenant,
+            onDismiss = { whatsAppFallback = null }
+        )
+    }
+}
+
+@Composable
+private fun EditPaymentDialog(
+    initialDate: String,
+    initialMethod: String,
+    initialNotes: String,
+    onDismiss: () -> Unit,
+    onSave: (String, String, String?) -> Unit
+) {
+    var paymentDate by remember { mutableStateOf(initialDate) }
+    var paymentMethod by remember { mutableStateOf(initialMethod) }
+    var notes by remember { mutableStateOf(initialNotes) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("edit_payment_dialog"),
+        title = {
+            Text(
+                stringResource(R.string.action_edit_payment),
+                color = NavyPrimary,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                RbbDatePickerField(
+                    label = stringResource(R.string.label_payment_date),
+                    isoDate = paymentDate,
+                    onDateSelected = { paymentDate = it },
+                    required = true,
+                    testTag = "edit_payment_date_input"
+                )
+                Text(stringResource(R.string.label_payment_method), style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                RbbFilterChipsRow(
+                    options = PaymentMethod.entries.map { it.name to it.label },
+                    selectedKey = paymentMethod,
+                    onSelect = { paymentMethod = it }
+                )
+                RbbFormField(
+                    label = stringResource(R.string.label_notes_optional),
+                    value = notes,
+                    onValueChange = { notes = it },
+                    singleLine = false,
+                    testTag = "edit_payment_notes_input"
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    if (paymentDate.isNotBlank() && paymentMethod.isNotBlank()) {
+                        onSave(paymentDate.trim(), paymentMethod, notes.trim().ifBlank { null })
+                    }
+                },
+                modifier = Modifier.testTag("confirm_edit_payment_btn")
+            ) {
+                Text(stringResource(R.string.action_save), fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+    )
 }
 
 private data class Quad4<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
@@ -1361,14 +1535,17 @@ fun PaymentReceiptScreen(
     paymentId: String,
     state: RentBillBookUiState,
     viewModel: RentBillBookViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onEditTenant: (String) -> Unit = {}
 ) {
+    val context = LocalContext.current
     val payment = state.payments.firstOrNull { it.paymentId == paymentId }
     val receipt = state.receipts.firstOrNull { it.paymentId == paymentId }
     val bill = payment?.let { p -> state.bills.firstOrNull { it.billId == p.billId } }
     val unit = payment?.let { p -> state.units.firstOrNull { it.unitId == p.unitId } }
     val property = unit?.let { u -> state.properties.firstOrNull { it.propertyId == u.propertyId } }
     val tenant = payment?.let { p -> state.tenants.firstOrNull { it.tenantId == p.tenantId } }
+    var whatsAppFallback by remember { mutableStateOf<WhatsAppFallbackPayload?>(null) }
 
     Scaffold(
         containerColor = ScreenBackground,
@@ -1397,7 +1574,9 @@ fun PaymentReceiptScreen(
         }
 
         val isVoided = receipt.status == "VOIDED" || payment.paymentStatus == "REVERSED"
-        val isProvisional = !isVoided && (payment.syncStatus != "SYNCED" || receipt.status == "PROVISIONAL")
+        val isProvisional = state.securityPrefs.autoSyncEnabled &&
+            !isVoided &&
+            (payment.syncStatus != "SYNCED" || receipt.status == "PROVISIONAL")
 
         Column(
             modifier = Modifier
@@ -1543,22 +1722,44 @@ fun PaymentReceiptScreen(
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 RbbPrimaryButton(
-                    text = "WhatsApp",
-                    icon = Icons.Filled.Share,
+                    text = stringResource(R.string.action_share_via_whatsapp),
+                    icon = Icons.AutoMirrored.Filled.Chat,
                     containerColor = StatusGreen,
-                    onClick = { viewModel.shareReceiptPdf(payment, receipt, preferWhatsApp = true) },
-                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        viewModel.sharePaymentDirectWhatsApp(context, payment, receipt) { result, pdfFile, message, tId ->
+                            if (result !is WhatsAppPdfShareResult.LaunchedDirect) {
+                                whatsAppFallback = WhatsAppFallbackPayload(
+                                    result = result,
+                                    pdfFile = pdfFile,
+                                    message = message,
+                                    tenantId = tId,
+                                    rawMobile = tenant?.mobileNumber,
+                                    shareTitle = pdfFile.name
+                                )
+                            }
+                        }
+                    },
+                    modifier = Modifier.weight(1.25f),
                     testTag = "share_receipt_whatsapp_btn"
                 )
                 RbbOutlinedButton(
-                    text = "Download / Print",
+                    text = stringResource(R.string.action_share),
                     icon = Icons.Filled.Print,
                     onClick = { viewModel.shareReceiptPdf(payment, receipt, preferWhatsApp = false) },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(0.75f),
                     testTag = "share_receipt_pdf_btn"
                 )
             }
         }
+    }
+
+    if (whatsAppFallback != null) {
+        WhatsAppShareFallbackDialog(
+            payload = whatsAppFallback!!,
+            context = context,
+            onEditTenant = onEditTenant,
+            onDismiss = { whatsAppFallback = null }
+        )
     }
 }
 
@@ -1637,7 +1838,7 @@ fun PaymentProofScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(unit?.unitName ?: "Unit", style = MaterialTheme.typography.titleMedium, color = NavyPrimary)
                                 Text(
-                                    "Bill: ${bill?.let { DateUtils.formatMonthLabel(it.billingPeriodStart.take(7)) } ?: "—"} • ${MoneyFormatter.formatRupees(payment.amountPaise)}",
+                                    "Bill: ${bill?.let { DateUtils.formatBillPeriodSummaryLabel(it.billingPeriodStart, it.billingPeriodEnd, fallbackDateIso = it.billDate) } ?: "—"} • ${MoneyFormatter.formatRupees(payment.amountPaise)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary
                                 )
